@@ -43,6 +43,18 @@ ScreencopyView {
     // A capture can start mid-resize, such as when closing a window rebuilds
     // the cards while its neighbour grows, and never get a first frame.
     Component.onCompleted: contentCheck.restart()
+    // A window taken away drops its pending retries. One handed back, after a
+    // display reconnects or a window refuses to close, starts over with every
+    // retry.
+    onSourceChanged: {
+        restartTimer.stop();
+        capture.restarting = false;
+        capture.failures = 0;
+        if (capture.source)
+            contentCheck.restart();
+        else
+            contentCheck.stop();
+    }
 
     Timer {
         id: restartTimer

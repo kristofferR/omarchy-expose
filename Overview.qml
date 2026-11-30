@@ -1469,8 +1469,19 @@ Item {
         return null;
     }
 
+    // Hyprland before 0.57 crashes on a window capture requested while no
+    // display is connected, as when a KVM switches away from the only one.
+    // Captures let go of their windows until a display is back. The headless
+    // FALLBACK output Hyprland adds meanwhile does not count: windows stay
+    // off it.
+    readonly property bool hasMonitors: Hyprland.monitors
+        ? Hyprland.monitors.values.some(function (monitor) { return monitor.name !== "FALLBACK"; })
+        : false
+
     function captureSourceFor(top) {
-        return root.closingToplevels.indexOf(top) === -1 ? WindowModel.waylandFor(top) : null;
+        if (!root.hasMonitors || root.closingToplevels.indexOf(top) !== -1)
+            return null;
+        return WindowModel.waylandFor(top);
     }
 
     function requestClose(top) {
