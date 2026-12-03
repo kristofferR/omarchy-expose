@@ -123,6 +123,12 @@ TestCase {
         verify(rects[2].y > rects[0].y);
     }
 
+    // Two rows would make these cards a fraction of a pixel wider, too little
+    // to give up the single row.
+    function test_nearTieKeepsFewerRows() {
+        compare(rowCount(GridLayout.computeLayout([1.66, 1.66, 1.66], 1792, 854, 32, 8, 40)), 1);
+    }
+
     // Each card's padding and the gaps between cards take width before any
     // preview does. Fourteen narrow cards in one row would leave them none,
     // though the same cards fit in order over two rows.

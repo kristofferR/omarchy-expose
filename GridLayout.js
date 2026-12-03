@@ -8,6 +8,10 @@ function naturalWidth(entry) {
     return Math.sqrt(entry.weight * entry.ratio);
 }
 
+function naturalHeight(entry) {
+    return Math.sqrt(entry.weight / entry.ratio);
+}
+
 // For every row count up to maxRows, the cards split, in order, into the rows
 // that fit the width at the largest scale: rowsByCount[r] holds r rows. A row
 // of n cards spends n paddings and n - 1 gaps before its previews get any
@@ -20,29 +24,39 @@ function orderedRows(entries, maxRows, width, gap, padding) {
     for (var index = 0; index < count; index++)
         prefix.push(prefix[index] + naturalWidth(entries[index]));
 
-    // The scale at which the cards from `first` up to `last` fill the width.
+    // The scale at which the cards from `first` up to `last` fill the width,
+    // or 0 when their paddings and gaps leave the previews none.
     function rowScale(first, last) {
         var cards = last - first;
-        return (width - cards * padding * 2 - (cards - 1) * gap) / (prefix[last] - prefix[first]);
+        return Math.max(0, (width - cards * padding * 2 - (cards - 1) * gap) / (prefix[last] - prefix[first]));
     }
 
     // largest[r][i]: the largest scale at which the first i cards fit in r
     // rows, the last of which starts at split[r][i].
     var largest = [[Number.MAX_VALUE]];
     var split = [[]];
+
+    // The scale of the first `last` cards in `row` rows when the last row
+    // starts at `start`: the rows above lose scale as start moves right, and
+    // the last row gains it.
+    function splitScale(row, start, last) {
+        return Math.min(largest[row - 1][start], rowScale(start, last));
+    }
+
     for (var row = 1; row <= maxRows; row++) {
         largest.push([]);
         split.push([]);
+        // The best start is where the scale stops rising. One more card only
+        // moves it right, so each row count is a single pass. Ties move on,
+        // so the upper rows fill first; widths summed in a different order
+        // differ in the last bits. The first row starts at the first card.
+        var start = row - 1;
         for (var last = row; last <= count; last++) {
-            largest[row][last] = -Number.MAX_VALUE;
-            for (var start = row - 1; start < last; start++) {
-                var candidate = Math.min(largest[row - 1][start], rowScale(start, last));
-                // Widths summed in a different order differ in the last bits.
-                if (candidate >= largest[row][last] - 1e-9) {
-                    largest[row][last] = candidate;
-                    split[row][last] = start;
-                }
-            }
+            while (row > 1 && start + 1 < last
+                    && splitScale(row, start + 1, last) >= splitScale(row, start, last) - 1e-9)
+                start++;
+            largest[row][last] = splitScale(row, start, last);
+            split[row][last] = start;
         }
     }
 
@@ -60,10 +74,31 @@ function orderedRows(entries, maxRows, width, gap, padding) {
     return rowsByCount;
 }
 
-function composeRows(rows, scale, width, height, gap, padding, footerHeight) {
+// The largest scale at which the rows fit the area: each row within its
+// width, and the rows and the gaps between them within its height. Every card
+// is chromeHeight, its padding and title band, taller than its preview.
+function fittingScale(rows, width, height, gap, padding, chromeHeight) {
+    var scale = Number.MAX_VALUE;
+    var tallestPreviews = 0;
+    for (var rowIndex = 0; rowIndex < rows.length; rowIndex++) {
+        var entries = rows[rowIndex].entries;
+        var natural = 0;
+        var tallest = 0;
+        for (var entryIndex = 0; entryIndex < entries.length; entryIndex++) {
+            natural += naturalWidth(entries[entryIndex]);
+            tallest = Math.max(tallest, naturalHeight(entries[entryIndex]));
+        }
+        var cards = entries.length;
+        scale = Math.min(scale, (width - cards * padding * 2 - (cards - 1) * gap) / natural);
+        tallestPreviews += tallest;
+    }
+    return Math.min(scale, (height - rows.length * chromeHeight - (rows.length - 1) * gap) / tallestPreviews);
+}
+
+// Places the rows, centred, at a scale at which they fit.
+function composeRows(rows, scale, width, height, gap, padding, chromeHeight) {
     var measuredRows = [];
     var totalHeight = 0;
-    var footerSpacing = footerHeight > 0 ? padding : 0;
     for (var rowIndex = 0; rowIndex < rows.length; rowIndex++) {
         var entries = rows[rowIndex].entries;
         var cards = [];
@@ -71,25 +106,19 @@ function composeRows(rows, scale, width, height, gap, padding, footerHeight) {
         var rowHeight = 0;
         for (var entryIndex = 0; entryIndex < entries.length; entryIndex++) {
             var entry = entries[entryIndex];
-            var previewWidth = scale * naturalWidth(entry);
-            var previewHeight = scale * Math.sqrt(entry.weight / entry.ratio);
             var card = {
                 index: entry.index,
-                width: previewWidth + padding * 2,
-                height: previewHeight + footerHeight + padding * 2 + footerSpacing
+                width: scale * naturalWidth(entry) + padding * 2,
+                height: scale * naturalHeight(entry) + chromeHeight
             };
             cards.push(card);
             totalWidth += card.width;
             rowHeight = Math.max(rowHeight, card.height);
         }
-        if (totalWidth > width || rowHeight > height)
-            return null;
         measuredRows.push({ cards: cards, width: totalWidth, height: rowHeight });
         totalHeight += rowHeight;
     }
     totalHeight += Math.max(0, measuredRows.length - 1) * gap;
-    if (totalHeight > height)
-        return null;
 
     var verticalGap = measuredRows.length > 1 ? gap : 0;
     var y = (height - totalHeight) / 2;
@@ -133,50 +162,41 @@ function computeLayout(ratios, width, height, gap, padding, footerHeight) {
         entries.push({ index: index, ratio: ratio, weight: adaptiveWeight });
     }
 
+    var chromeHeight = footerHeight + padding * 2 + (footerHeight > 0 ? padding : 0);
+    // The largest scale, at most the area's shorter side, at which every card
+    // fits alone.
     var high = Math.min(availableWidth, availableHeight);
-    var footerSpacing = footerHeight > 0 ? padding : 0;
     for (var entryIndex = 0; entryIndex < entries.length; entryIndex++) {
         var entry = entries[entryIndex];
         high = Math.min(high,
             (availableWidth - padding * 2) / naturalWidth(entry),
-            (availableHeight - footerHeight - padding * 2 - footerSpacing) / Math.sqrt(entry.weight / entry.ratio));
+            (availableHeight - chromeHeight) / naturalHeight(entry));
     }
     high = Math.max(1, high);
 
-    var best = null;
-    var bestScale = -1;
-    var minimumCardHeight = footerHeight + padding * 2 + footerSpacing;
-    var maxRows = Math.max(1, Math.min(count, Math.floor((availableHeight + gap) / (minimumCardHeight + gap))));
+    var maxRows = Math.max(1, Math.min(count, Math.floor((availableHeight + gap) / (chromeHeight + gap))));
     var rowsByCount = orderedRows(entries, maxRows, availableWidth, gap, padding);
+    var best = null;
+    var bestScale = 0;
     for (var rowCount = 1; rowCount <= maxRows; rowCount++) {
-        var rows = rowsByCount[rowCount];
-        var low = 0;
-        var rowHigh = high;
-        var rowBest = null;
-        for (var iteration = 0; iteration < 12; iteration++) {
-            var scale = (low + rowHigh) / 2;
-            var composed = composeRows(rows, scale, availableWidth, availableHeight, gap, padding, footerHeight);
-            if (composed) {
-                rowBest = composed;
-                low = scale;
-            } else {
-                rowHigh = scale;
-            }
-        }
-        if (rowBest && low > bestScale) {
-            best = rowBest;
-            bestScale = low;
+        // Scales step down to a 4096th of high: more rows must make the cards
+        // a whole step larger to win, and a grid that fits only below the
+        // first step lays out nothing.
+        var fitting = fittingScale(rowsByCount[rowCount], availableWidth, availableHeight, gap, padding, chromeHeight);
+        var scale = Math.min(4095, Math.floor(fitting / high * 4096)) * high / 4096;
+        if (scale > bestScale) {
+            best = rowsByCount[rowCount];
+            bestScale = scale;
         }
     }
     if (!best)
-        best = composeRows(rowsByCount[1], 1, availableWidth, availableHeight, gap, padding, footerHeight) || [];
-    for (var resultIndex = 0; resultIndex < best.length; resultIndex++) {
-        if (!best[resultIndex])
-            continue;
-        best[resultIndex].x += edgeInset;
-        best[resultIndex].y += edgeInset;
+        return [];
+    var layout = composeRows(best, bestScale, availableWidth, availableHeight, gap, padding, chromeHeight);
+    for (var resultIndex = 0; resultIndex < layout.length; resultIndex++) {
+        layout[resultIndex].x += edgeInset;
+        layout[resultIndex].y += edgeInset;
     }
-    return best;
+    return layout;
 }
 
 // The enlarged Quick Look card within bounds, the display in the grid's
