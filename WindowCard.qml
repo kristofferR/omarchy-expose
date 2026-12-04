@@ -54,6 +54,12 @@ Ui.BorderSurface {
     readonly property string applicationName: WindowModel.appIdFor(modelData) || "Application"
     readonly property string workspaceName: card.controller.workspaceName(modelData)
     readonly property bool minimized: WindowModel.isMinimized(modelData)
+    // Off every display, so it has no preview until it comes back on one.
+    readonly property bool offScreen: WindowModel.isOffScreen(modelData, card.controller.monitorPlaces)
+    onOffScreenChanged: {
+        if (!card.offScreen)
+            capture.retry();
+    }
     readonly property string iconSource: card.controller.iconFor(modelData)
     // Lift marks only the selection, which is what Enter opens; the window the
     // overview was opened from gets a dot instead of sharing the active border.
@@ -380,12 +386,29 @@ Ui.BorderSurface {
                         Math.ceil(height * card.glideTextureScale * Screen.devicePixelRatio))
                     : Qt.size(0, 0)
 
-                CardText {
+                ColumnLayout {
                     anchors.centerIn: parent
-                    text: "Preview unavailable"
+                    width: Math.min(implicitWidth, parent.width - Style.spacing.md * 2)
+                    spacing: 0
                     opacity: 0.45
                     // Translucent windows would show it through their capture.
                     visible: !capture.hasContent
+
+                    CardText {
+                        Layout.fillWidth: true
+                        horizontalAlignment: Text.AlignHCenter
+                        text: card.offScreen ? "Off screen" : "Preview unavailable"
+                        elide: Text.ElideRight
+                    }
+
+                    CardText {
+                        Layout.fillWidth: true
+                        horizontalAlignment: Text.AlignHCenter
+                        visible: card.offScreen
+                        text: "Open it to bring it back"
+                        font.pixelSize: Style.font.caption
+                        elide: Text.ElideRight
+                    }
                 }
 
                 Item {
@@ -557,7 +580,9 @@ Ui.BorderSurface {
         sourceSize.width: pixels
         sourceSize.height: pixels
         fillMode: Image.PreserveAspectFit
-        asynchronous: true
+        // Only files load off the GUI thread. Quickshell's icon provider
+        // reads Qt's icon theme, which is unsafe on any other thread.
+        asynchronous: String(source).indexOf("image:") !== 0
     }
 
     component WorkspaceColumn: ColumnLayout {

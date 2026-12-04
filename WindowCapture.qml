@@ -39,6 +39,14 @@ ScreencopyView {
             capture.scheduleRestart();
         }
     }
+    // Starts over with every retry, for a window that can be drawn again,
+    // such as one brought back onto a display.
+    function retry() {
+        capture.failures = 0;
+        if (!capture.hasContent)
+            capture.scheduleRestart();
+    }
+
     onStopped: capture.scheduleRestart()
     // A capture can start mid-resize, such as when closing a window rebuilds
     // the cards while its neighbour grows, and never get a first frame.
