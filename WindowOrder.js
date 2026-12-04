@@ -38,8 +38,10 @@ function desktopOrder(toplevels) {
 // The windows in the order dragged into, those it does not know yet after
 // them in desktop order.
 function arrange(toplevels, customOrder) {
-    var known = (customOrder || []).filter(function (top) { return top && toplevels.indexOf(top) !== -1; });
-    var rest = toplevels.filter(function (top) { return known.indexOf(top) === -1; });
+    var listed = new Set(toplevels);
+    var known = (customOrder || []).filter(function (top) { return top && listed.has(top); });
+    var placed = new Set(known);
+    var rest = toplevels.filter(function (top) { return !placed.has(top); });
     return known.concat(desktopOrder(rest));
 }
 

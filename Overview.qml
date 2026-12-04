@@ -334,7 +334,13 @@ Item {
     property var iconCache: ({})
     property int modelRevision: 0
     property var sessionToplevels: []
-    property var sessionAspectRatios: []
+    // Each session window's card shape, keyed by window.
+    property var sessionAspectRatios: new Map()
+    // Each session window's Hyprland object as of the last update, keyed by
+    // window, which the grid's lists read instead of the window's own. A
+    // refresh reports every window on its own; lists reading the live
+    // objects would be rebuilt, and the grid with them, once for each.
+    property var sessionIpc: new Map()
     readonly property var allToplevels: Hyprland.toplevels ? Hyprland.toplevels.values : []
     readonly property string focusedMonitorName: Hyprland.focusedMonitor
         ? String(Hyprland.focusedMonitor.name || "")
@@ -1213,30 +1219,42 @@ Item {
         root.modelRevision++;
     }
 
-    function handleToplevelMetadataChanged(top) {
+    // A Hyprland refresh reports every window's change on its own, so the
+    // grid is updated once after the last of them instead of once for each.
+    function handleToplevelMetadataChanged() {
+        if (root.surfaceMounted || root.openingPending)
+            Qt.callLater(root.applyToplevelMetadata);
+    }
+
+    function applyToplevelMetadata() {
         if (!root.surfaceMounted && !root.openingPending)
             return;
         // Focus history arrives with the first refresh after a shell restart.
         if (!root.originToplevel)
             root.originToplevel = WindowModel.mostRecent(root.allToplevels);
         var membershipChanged = root.syncSessionToplevels();
+        if (!membershipChanged)
+            root.captureSessionIpc();
         // A card takes the window's new shape, such as when closing a window
         // lets its neighbour grow. A refresh without a size keeps the old one.
-        var sessionIndex = root.sessionToplevels.indexOf(top);
-        var size = WindowModel.ipcFor(top).size || [];
-        if (sessionIndex >= 0 && Number(size[0]) > 0 && Number(size[1]) > 0) {
+        var ratios = null;
+        for (var index = 0; index < root.sessionToplevels.length; index++) {
+            var top = root.sessionToplevels[index];
+            var size = WindowModel.ipcFor(top).size || [];
+            if (!(Number(size[0]) > 0 && Number(size[1]) > 0))
+                continue;
             var live = root.liveAspectRatioFor(top);
-            if (Math.abs(live - (root.sessionAspectRatios[sessionIndex] || 0)) > 0.01) {
-                var ratios = root.sessionAspectRatios.slice();
-                ratios[sessionIndex] = live;
-                root.sessionAspectRatios = ratios;
+            if (Math.abs(live - (root.sessionAspectRatios.get(top) || 0)) > 0.01) {
+                ratios = ratios || new Map(root.sessionAspectRatios);
+                ratios.set(top, live);
             }
         }
+        if (ratios)
+            root.sessionAspectRatios = ratios;
         if (!membershipChanged)
             root.modelRevision++;
         root.clearUnlistedPreview();
-        if (sessionOrderSettle.running)
-            Qt.callLater(root.settleSessionOrder);
+        root.settleSessionOrder();
     }
 
     function clearUnlistedPreview() {
@@ -1513,9 +1531,11 @@ Item {
     }
 
     function resetSessionToplevels() {
-        root.customOrder = root.customOrder.filter(function (top) { return top && root.allToplevels.indexOf(top) !== -1; });
+        var open = new Set(root.allToplevels);
+        root.customOrder = root.customOrder.filter(function (top) { return top && open.has(top); });
         root.sessionToplevels = WindowOrder.arrange(root.listedToplevels(), root.customOrder);
         root.captureSessionAspectRatios();
+        root.captureSessionIpc();
         root.modelRevision++;
         sessionOrderSettle.restart();
     }
@@ -1534,15 +1554,11 @@ Item {
             root.setSessionOrder(WindowOrder.arrange(root.sessionToplevels, root.customOrder));
     }
 
-    // Puts the session's windows in a new order, their aspect ratios with them.
+    // Puts the session's windows in a new order. Their shapes are kept by
+    // window, so they move with them.
     function setSessionOrder(next) {
-        var previous = root.sessionToplevels;
-        if (root.toplevelListsEqual(next, previous))
+        if (root.toplevelListsEqual(next, root.sessionToplevels))
             return;
-        var ratios = root.sessionAspectRatios;
-        root.sessionAspectRatios = next.map(function (top) {
-            return ratios[previous.indexOf(top)] || root.liveAspectRatioFor(top);
-        });
         root.sessionToplevels = next;
         root.modelRevision++;
     }
@@ -1563,29 +1579,19 @@ Item {
         if (!root.surfaceMounted && !root.openingPending)
             return false;
         var current = root.listedToplevels();
-
-        var next = [];
-        var nextRatios = [];
-        for (var oldIndex = 0; oldIndex < root.sessionToplevels.length; oldIndex++) {
-            var existing = root.sessionToplevels[oldIndex];
-            if (current.indexOf(existing) === -1)
-                continue;
-            next.push(existing);
-            nextRatios.push(root.sessionAspectRatios[oldIndex] || root.liveAspectRatioFor(existing));
-        }
-        var added = WindowOrder.desktopOrder(current.filter(function (top) { return next.indexOf(top) === -1; }));
-        for (var newIndex = 0; newIndex < added.length; newIndex++) {
-            next.push(added[newIndex]);
-            nextRatios.push(root.liveAspectRatioFor(added[newIndex]));
-        }
-
-        var changed = next.length !== root.sessionToplevels.length;
-        for (var compareIndex = 0; !changed && compareIndex < next.length; compareIndex++)
-            changed = next[compareIndex] !== root.sessionToplevels[compareIndex];
-        if (!changed)
+        var listed = new Set(current);
+        var next = root.sessionToplevels.filter(function (top) { return listed.has(top); });
+        var kept = new Set(next);
+        next = next.concat(WindowOrder.desktopOrder(current.filter(function (top) { return !kept.has(top); })));
+        if (root.toplevelListsEqual(next, root.sessionToplevels))
             return false;
+
+        var ratios = new Map();
+        for (var index = 0; index < next.length; index++)
+            ratios.set(next[index], root.sessionAspectRatios.get(next[index]) || root.liveAspectRatioFor(next[index]));
         root.sessionToplevels = next;
-        root.sessionAspectRatios = nextRatios;
+        root.sessionAspectRatios = ratios;
+        root.captureSessionIpc();
         root.modelRevision++;
         // A window opening or closing retiles its neighbours, and Hyprland
         // reports their new sizes on the next refresh.
@@ -1594,10 +1600,17 @@ Item {
     }
 
     function captureSessionAspectRatios() {
-        var ratios = [];
+        var ratios = new Map();
         for (var index = 0; index < root.sessionToplevels.length; index++)
-            ratios.push(root.liveAspectRatioFor(root.sessionToplevels[index]));
+            ratios.set(root.sessionToplevels[index], root.liveAspectRatioFor(root.sessionToplevels[index]));
         root.sessionAspectRatios = ratios;
+    }
+
+    function captureSessionIpc() {
+        var snapshot = new Map();
+        for (var index = 0; index < root.sessionToplevels.length; index++)
+            snapshot.set(root.sessionToplevels[index], WindowModel.ipcFor(root.sessionToplevels[index]));
+        root.sessionIpc = snapshot;
     }
 
     function formatWorkspaceLabel(name) {
@@ -1649,10 +1662,6 @@ Item {
         return WindowModel.isOnScreen(top, screenName, DisplayModel.usesOwnWindows(root.multiMonitorMode));
     }
 
-    function isOnWorkspace(top, workspace) {
-        return WindowModel.isOnWorkspace(top, workspace);
-    }
-
     function toplevelsOnScreen(screenName) {
         var result = [];
         var source = root.surfaceMounted || root.openingPending ? root.sessionToplevels : root.allToplevels;
@@ -1671,12 +1680,13 @@ Item {
         var result = [];
         for (var index = 0; index < candidates.length; index++) {
             var top = candidates[index];
-            if (root.workspaceScope === "current" && !root.isOnWorkspace(top, currentWorkspace))
+            // Read as of the last update, and only what the filter needs.
+            var ipc = root.sessionIpc.get(top);
+            if (root.workspaceScope === "current" && !WindowModel.isOnWorkspace(top, currentWorkspace, ipc))
                 continue;
-            if (root.overviewMode === "app-windows" && !WindowModel.matchesApp(top, root.appKey))
+            if (root.overviewMode === "app-windows" && !WindowModel.matchesApp(top, root.appKey, ipc))
                 continue;
-            var haystack = WindowModel.searchTextFor(top);
-            if (!needle || haystack.indexOf(needle) !== -1)
+            if (!needle || WindowModel.searchTextFor(top, ipc).indexOf(needle) !== -1)
                 result.push(top);
         }
         return result;
@@ -1702,12 +1712,8 @@ Item {
     }
 
     function aspectRatioFor(top) {
-        if (root.surfaceMounted) {
-            var index = root.sessionToplevels.indexOf(top);
-            if (index >= 0 && root.sessionAspectRatios[index] > 0)
-                return root.sessionAspectRatios[index];
-        }
-        return root.liveAspectRatioFor(top);
+        var ratio = root.surfaceMounted ? root.sessionAspectRatios.get(top) : 0;
+        return ratio > 0 ? ratio : root.liveAspectRatioFor(top);
     }
 
     function previewRectFor(top, sourceRect, bounds, padding, footerHeight) {
@@ -1869,9 +1875,11 @@ Item {
         delegate: Connections {
             required property var modelData
             target: modelData
-            function onWorkspaceChanged() { root.handleDisplayStateChanged(); }
-            function onMonitorChanged() { root.handleDisplayStateChanged(); }
-            function onLastIpcObjectChanged() { root.handleToplevelMetadataChanged(modelData); }
+            // Many windows can move at once, such as when a display is
+            // unplugged; the grid follows once.
+            function onWorkspaceChanged() { Qt.callLater(root.handleDisplayStateChanged); }
+            function onMonitorChanged() { Qt.callLater(root.handleDisplayStateChanged); }
+            function onLastIpcObjectChanged() { root.handleToplevelMetadataChanged(); }
             function onWaylandHandleChanged() { root.handleToplevelCollectionChanged(); }
         }
     }

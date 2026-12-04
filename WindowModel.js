@@ -1,30 +1,32 @@
 .pragma library
 
-function ipcFor(toplevel) {
-    var ipc = toplevel && toplevel.lastIpcObject;
-    return ipc && typeof ipc === "object" ? ipc : {};
+// The window's Hyprland object. Where a function takes `ipc`, it reads that
+// object instead when given, such as a copy taken at the last update.
+function ipcFor(toplevel, ipc) {
+    var value = ipc || (toplevel && toplevel.lastIpcObject);
+    return value && typeof value === "object" ? value : {};
 }
 
 function waylandFor(toplevel) {
     return toplevel && toplevel.wayland ? toplevel.wayland : null;
 }
 
-function appIdFor(toplevel) {
+function appIdFor(toplevel, ipc) {
     var wayland = waylandFor(toplevel);
     if (wayland && wayland.appId)
         return String(wayland.appId);
-    var ipc = ipcFor(toplevel);
-    return String(ipc.class || ipc.initialClass || "");
+    var info = ipcFor(toplevel, ipc);
+    return String(info.class || info.initialClass || "");
 }
 
 // The identity App windows compares: the app id, ignoring case. Titles never
 // take part, so a window titled after another app cannot join its group.
-function appKeyFor(toplevel) {
-    return appIdFor(toplevel).toLowerCase();
+function appKeyFor(toplevel, ipc) {
+    return appIdFor(toplevel, ipc).toLowerCase();
 }
 
-function matchesApp(toplevel, appKey) {
-    return Boolean(appKey) && appKeyFor(toplevel) === String(appKey);
+function matchesApp(toplevel, appKey, ipc) {
+    return Boolean(appKey) && appKeyFor(toplevel, ipc) === String(appKey);
 }
 
 function addressFor(toplevel) {
@@ -80,15 +82,15 @@ function isOnScreen(toplevel, screenName, perMonitor) {
 }
 
 // A pinned window shows on every workspace and belongs to none.
-function isPinned(toplevel) {
-    return ipcFor(toplevel).pinned === true;
+function isPinned(toplevel, ipc) {
+    return ipcFor(toplevel, ipc).pinned === true;
 }
 
-function isOnWorkspace(toplevel, workspace) {
+function isOnWorkspace(toplevel, workspace, ipc) {
     var toplevelWorkspace = toplevel && toplevel.workspace ? toplevel.workspace : null;
     if (!toplevelWorkspace || !workspace)
         return false;
-    if (isPinned(toplevel) || toplevelWorkspace === workspace)
+    if (isPinned(toplevel, ipc) || toplevelWorkspace === workspace)
         return true;
 
     var toplevelId = Number(toplevelWorkspace.id);
@@ -109,10 +111,10 @@ function aspectRatioFor(toplevel) {
     return Math.max(0.45, Math.min(4, width / height));
 }
 
-function searchTextFor(toplevel) {
-    var ipc = ipcFor(toplevel);
-    return (appIdFor(toplevel) + " " + String(ipc.class || "") + " "
-        + String(ipc.initialClass || "") + " " + String((toplevel && toplevel.title) || "")).toLowerCase();
+function searchTextFor(toplevel, ipc) {
+    var info = ipcFor(toplevel, ipc);
+    return (appIdFor(toplevel, info) + " " + String(info.class || "") + " "
+        + String(info.initialClass || "") + " " + String((toplevel && toplevel.title) || "")).toLowerCase();
 }
 
 // The window Hyprland focused last, by focus history; null when none is known.

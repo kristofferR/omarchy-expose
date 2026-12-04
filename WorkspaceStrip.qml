@@ -211,7 +211,7 @@ Item {
 
                 readonly property var windowsSource: {
                     var revision = strip.controller.modelRevision;
-                    return WorkspaceModel.windowsOn(strip.controller.allToplevels, thumb.workspaceId);
+                    return WorkspaceModel.windowsOn(strip.controller.allToplevels, thumb.workspaceId, strip.controller.sessionIpc);
                 }
                 property var windows: []
                 onWindowsSourceChanged: {
