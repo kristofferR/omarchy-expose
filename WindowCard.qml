@@ -557,7 +557,9 @@ Ui.BorderSurface {
         sourceSize.width: pixels
         sourceSize.height: pixels
         fillMode: Image.PreserveAspectFit
-        asynchronous: true
+        // Only files load off the GUI thread. Quickshell's icon provider
+        // reads Qt's icon theme, which is unsafe on any other thread.
+        asynchronous: String(source).indexOf("image:") !== 0
     }
 
     component WorkspaceColumn: ColumnLayout {
