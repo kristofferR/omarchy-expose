@@ -135,6 +135,48 @@ TestCase {
         toplevel.destroy();
     }
 
+    // The layout from a report of windows left off screen after a wake: a wide
+    // display and a turned one, with windows at their displays' own
+    // coordinates instead of the desktop's.
+    function test_findsWindowsOffEveryDisplay() {
+        var monitors = [
+            { x: 2000, y: -1015, width: 3440, height: 1440, scale: 1, transform: 0 },
+            { x: 5440, y: -822, width: 2560, height: 1440, scale: 1, transform: 1 }
+        ];
+        function at(x, y, width, height) {
+            return { lastIpcObject: { at: [x, y], size: [width, height] } };
+        }
+        verify(WindowModel.isOffScreen(at(43, 50, 645, 590), monitors));
+        verify(WindowModel.isOffScreen(at(2339, 715, 1097, 720), monitors));
+        verify(WindowModel.isOffScreen(at(9, 1650, 1412, 848), monitors));
+        verify(!WindowModel.isOffScreen(at(2421, -846, 1200, 800), monitors));
+        // Only on the turned display's lower half.
+        verify(!WindowModel.isOffScreen(at(5500, 1500, 800, 200), monitors));
+        // Partly on a display.
+        verify(!WindowModel.isOffScreen(at(1900, 0, 200, 200), monitors));
+        // Edges that only touch do not overlap.
+        verify(WindowModel.isOffScreen(at(1800, 0, 200, 200), monitors));
+    }
+
+    function test_measuresDisplaysInLogicalPixels() {
+        var scaled = [{ x: 0, y: 0, width: 3840, height: 2160, scale: 2, transform: 0 }];
+        verify(WindowModel.isOffScreen({ lastIpcObject: { at: [2000, 100], size: [400, 300] } }, scaled));
+        verify(!WindowModel.isOffScreen({ lastIpcObject: { at: [1800, 100], size: [400, 300] } }, scaled));
+        compare(WindowModel.monitorRect({ x: 10, y: 20, width: 2560, height: 1440, scale: 1.6, transform: 3 }),
+            { x: 10, y: 20, width: 900, height: 1600 });
+    }
+
+    function test_unknownPlacesAreNotOffScreen() {
+        var window = { lastIpcObject: { at: [-5000, -5000], size: [400, 300] } };
+        var display = { x: 0, y: 0, width: 1920, height: 1080, scale: 1, transform: 0 };
+        verify(WindowModel.isOffScreen(window, [display]));
+        verify(!WindowModel.isOffScreen(window, []));
+        verify(!WindowModel.isOffScreen(window, undefined));
+        verify(!WindowModel.isOffScreen(window, [display, {}]));
+        verify(!WindowModel.isOffScreen({ lastIpcObject: { size: [400, 300] } }, [display]));
+        verify(!WindowModel.isOffScreen({ lastIpcObject: { at: [-5000, -5000] } }, [display]));
+    }
+
     function test_mostRecentIsTheFirstInFocusHistory() {
         compare(WindowModel.mostRecent([]), null);
         var only = createToplevel({ lastIpcObject: { focusHistoryID: 0 } });

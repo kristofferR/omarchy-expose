@@ -81,6 +81,52 @@ function isOnScreen(toplevel, screenName, perMonitor) {
     return Boolean(monitor) && String(monitor.name || "") === String(screenName || "");
 }
 
+// A display's place on the desktop in logical pixels, from Hyprland's monitor
+// object, or null while Hyprland has not reported it. Its size is in physical
+// pixels before rotation and scaling.
+function monitorRect(monitor) {
+    var x = Number(monitor && monitor.x);
+    var y = Number(monitor && monitor.y);
+    var width = Number(monitor && monitor.width);
+    var height = Number(monitor && monitor.height);
+    var scale = Number(monitor && monitor.scale) || 1;
+    if (!isFinite(x) || !isFinite(y) || !(width > 0) || !(height > 0))
+        return null;
+    // Odd transforms turn the display a quarter.
+    var turned = Number(monitor.transform) % 2 === 1;
+    return {
+        x: x,
+        y: y,
+        width: (turned ? height : width) / scale,
+        height: (turned ? width : height) / scale
+    };
+}
+
+// Whether a window lies wholly outside every display, where Hyprland draws it
+// nowhere, so it can be neither captured nor seen. Hyprland can leave floating
+// windows there when displays are unplugged and plugged back in. `monitors` are
+// Hyprland's monitor objects; while any display's place is unknown, or the
+// window's, no window counts as off screen.
+function isOffScreen(toplevel, monitors) {
+    var ipc = ipcFor(toplevel);
+    var at = ipc.at || [];
+    var size = ipc.size || [];
+    var x = Number(at[0]);
+    var y = Number(at[1]);
+    var width = Number(size[0]);
+    var height = Number(size[1]);
+    if (!isFinite(x) || !isFinite(y) || !(width > 0) || !(height > 0) || !monitors || monitors.length === 0)
+        return false;
+    for (var index = 0; index < monitors.length; index++) {
+        var rect = monitorRect(monitors[index]);
+        if (!rect)
+            return false;
+        if (x < rect.x + rect.width && rect.x < x + width && y < rect.y + rect.height && rect.y < y + height)
+            return false;
+    }
+    return true;
+}
+
 // A pinned window shows on every workspace and belongs to none.
 function isPinned(toplevel, ipc) {
     return ipcFor(toplevel, ipc).pinned === true;

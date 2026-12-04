@@ -342,6 +342,10 @@ Item {
     // objects would be rebuilt, and the grid with them, once for each.
     property var sessionIpc: new Map()
     readonly property var allToplevels: Hyprland.toplevels ? Hyprland.toplevels.values : []
+    // Every display's place on the desktop, as Hyprland reports it, for
+    // telling which windows are drawn on none of them.
+    readonly property var monitorPlaces: (Hyprland.monitors ? Hyprland.monitors.values : [])
+        .map(function (monitor) { return monitor.lastIpcObject; })
     readonly property string focusedMonitorName: Hyprland.focusedMonitor
         ? String(Hyprland.focusedMonitor.name || "")
         : ""
@@ -1437,6 +1441,24 @@ Item {
             + "; hl.dispatch(hl.dsp.window.fullscreen({ mode = mode, action = 'set', window = w }))"
             + " end end";
         var focus = "hl.dispatch(hl.dsp.focus({ " + target + " })); " + raise;
+        // A window off every display comes back to the middle of its own, so
+        // focusing it shows it. Hyprland's own state decides, as Exposé's copy
+        // can be out of date, and a window restored from the dock below has
+        // moved by then. Display sizes are before scaling and turning, as in
+        // WindowModel.monitorRect.
+        focus ="local stray = hl.get_window('address:" + address + "')"
+            + "; if stray and stray.at and stray.size then"
+            + " local shown = false"
+            + " for _, m in ipairs(hl.get_monitors()) do"
+            + " local turned = (m.transform or 0) % 2 == 1"
+            + "; local scale = (m.scale and m.scale > 0) and m.scale or 1"
+            + "; local mw = (turned and m.height or m.width) / scale"
+            + "; local mh = (turned and m.width or m.height) / scale"
+            + "; if stray.at.x < m.x + mw and m.x < stray.at.x + stray.size.x"
+            + " and stray.at.y < m.y + mh and m.y < stray.at.y + stray.size.y then shown = true end"
+            + " end"
+            + " if not shown then hl.dispatch(hl.dsp.window.center({ " + target + " })) end"
+            + " end; " + focus;
         // A window minimized to the dock comes back to the workspace in front
         // of the user, on top and without animating in, as the dock restores it.
         var monitor = Hyprland.focusedMonitor;
@@ -1891,6 +1913,16 @@ Item {
             required property var modelData
             target: modelData
             function onActiveWorkspaceChanged() { root.handleDisplayStateChanged(); }
+        }
+    }
+
+    // Hyprland moves windows as displays come and go, and reports where only
+    // on a refresh. A window back on a display then gets its preview again.
+    Connections {
+        target: Hyprland.monitors
+        function onValuesChanged() {
+            if (root.surfaceMounted || root.openingPending)
+                movedWindowRefresh.restart();
         }
     }
 
