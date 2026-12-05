@@ -149,10 +149,10 @@ ShellRoot {
             }
             WindowCard {
                 id: card
-                modelData: ({title: "Window preview", lastIpcObject: {class: "example"}, workspace: {id:1,name:"1"}})
+                modelData: ({address: "a1", title: "Window preview", lastIpcObject: {class: "example"}, workspace: {id:1,name:"1"}})
                 controller: controller
                 screenToplevels: [modelData]
-                screenSlots: new Map([[modelData, 0]])
+                screenSlots: ({a1: 0})
                 acceptsKeyboard: false
                 windowLayout: [Qt.rect(960, 25, 240, 160)]
                 previewBounds: Qt.rect(0, 0, 1240, 1040)

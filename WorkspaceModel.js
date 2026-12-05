@@ -1,4 +1,5 @@
 .pragma library
+.import "WindowModel.js" as WindowModel
 
 // Omarchy gives every monitor its own block of ten workspace ids (1-10, 11-20,
 // ...), and Super+N goes to slot N of the focused monitor's block.
@@ -93,26 +94,25 @@ function slotForKey(key, scanCode) {
 
 // The windows each workspace thumbnail draws, by workspace id, from one pass
 // over the windows. Grouped windows other than the group's visible one are
-// hidden. `ipcs` maps windows to their Hyprland objects as of the overview's
-// last update, read before the windows' own: a refresh reports every window on
-// its own, and reading the live objects would rebuild the thumbnails once for
-// each.
+// hidden. `ipcs` holds windows' Hyprland objects by WindowModel.keyFor as of
+// the overview's last update, read before the windows' own: a refresh reports
+// every window on its own, and reading the live objects would rebuild the
+// thumbnails once for each.
 function windowsByWorkspace(toplevels, ipcs) {
-    var result = new Map();
+    var result = {};
     for (var index = 0; index < toplevels.length; index++) {
         var top = toplevels[index];
         var workspace = top && top.workspace ? top.workspace : null;
         if (!workspace)
             continue;
-        var ipc = (ipcs && ipcs.get(top)) || top.lastIpcObject;
+        var ipc = (ipcs && ipcs[WindowModel.keyFor(top)]) || top.lastIpcObject;
         if (ipc && ipc.hidden === true)
             continue;
         var id = Number(workspace.id);
-        var windows = result.get(id);
-        if (windows)
-            windows.push(top);
+        if (result[id])
+            result[id].push(top);
         else
-            result.set(id, [top]);
+            result[id] = [top];
     }
     return result;
 }

@@ -69,14 +69,14 @@ TestCase {
 
     function test_thumbnailSkipsHiddenGroupMembers() {
         var tops = [
-            {workspace: {id: 3}, lastIpcObject: {}},
-            {workspace: {id: 3}, lastIpcObject: {hidden: true}},
-            {workspace: {id: 4}, lastIpcObject: {}}
+            {address: "a1", workspace: {id: 3}, lastIpcObject: {}},
+            {address: "a2", workspace: {id: 3}, lastIpcObject: {hidden: true}},
+            {address: "a3", workspace: {id: 4}, lastIpcObject: {}}
         ];
         var byWorkspace = WorkspaceModel.windowsByWorkspace(tops);
-        compare(byWorkspace.get(3), [tops[0]]);
-        compare(byWorkspace.get(4), [tops[2]]);
+        compare(byWorkspace[3], [tops[0]]);
+        compare(byWorkspace[4], [tops[2]]);
         // The overview's copy is read in place of a window's own.
-        compare(WorkspaceModel.windowsByWorkspace(tops, new Map([[tops[1], {}]])).get(3), [tops[0], tops[1]]);
+        compare(WorkspaceModel.windowsByWorkspace(tops, {a2: {}})[3], [tops[0], tops[1]]);
     }
 }

@@ -34,6 +34,33 @@ function addressFor(toplevel) {
     return /^[0-9a-fA-F]+$/.test(address) ? "0x" + address : "";
 }
 
+// A window's key in lookups: the object itself, by the pointer its string form
+// names, such as "HyprlandToplevel(0x5563…)". Reading it ties no binding to
+// the window, as reading its address would: Quickshell announces every
+// window's address again on each refresh. A plain object has no pointer and
+// goes by its address. Qt's JS Map and Set compare keys one by one, so a
+// lookup through them costs as much as indexOf; an object's keys are hashed.
+function keyFor(toplevel) {
+    if (!toplevel)
+        return "";
+    var pointer = /\(0x[0-9a-fA-F]+/.exec(String(toplevel));
+    return pointer ? pointer[0] : String(toplevel.address || "");
+}
+
+// Each window's value by key; the window itself without `valueFor`, for has().
+function byWindow(toplevels, valueFor) {
+    var result = {};
+    for (var index = 0; index < toplevels.length; index++) {
+        var top = toplevels[index];
+        result[keyFor(top)] = valueFor ? valueFor(top, index) : top;
+    }
+    return result;
+}
+
+function has(windows, toplevel) {
+    return Boolean(toplevel) && windows[keyFor(toplevel)] === toplevel;
+}
+
 function isEligible(toplevel) {
     return Boolean(waylandFor(toplevel)) && ipcFor(toplevel).mapped !== false;
 }

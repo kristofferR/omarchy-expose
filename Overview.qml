@@ -334,13 +334,13 @@ Item {
     property var iconCache: ({})
     property int modelRevision: 0
     property var sessionToplevels: []
-    // Each session window's card shape, keyed by window.
-    property var sessionAspectRatios: new Map()
-    // Each session window's Hyprland object as of the last update, keyed by
-    // window, which the grid's lists read instead of the window's own. A
-    // refresh reports every window on its own; lists reading the live
+    // Each session window's card shape, by WindowModel.keyFor.
+    property var sessionAspectRatios: ({})
+    // Each session window's Hyprland object as of the last update, by
+    // WindowModel.keyFor, which the grid's lists read instead of the window's
+    // own. A refresh reports every window on its own; lists reading the live
     // objects would be rebuilt, and the grid with them, once for each.
-    property var sessionIpc: new Map()
+    property var sessionIpc: ({})
     readonly property var allToplevels: Hyprland.toplevels ? Hyprland.toplevels.values : []
     // Every display's place on the desktop, as Hyprland reports it, for
     // telling which windows are drawn on none of them.
@@ -1248,9 +1248,10 @@ Item {
             if (!(Number(size[0]) > 0 && Number(size[1]) > 0))
                 continue;
             var live = root.liveAspectRatioFor(top);
-            if (Math.abs(live - (root.sessionAspectRatios.get(top) || 0)) > 0.01) {
-                ratios = ratios || new Map(root.sessionAspectRatios);
-                ratios.set(top, live);
+            var key = WindowModel.keyFor(top);
+            if (Math.abs(live - (root.sessionAspectRatios[key] || 0)) > 0.01) {
+                ratios = ratios || Object.assign({}, root.sessionAspectRatios);
+                ratios[key] = live;
             }
         }
         if (ratios)
@@ -1553,8 +1554,8 @@ Item {
     }
 
     function resetSessionToplevels() {
-        var open = new Set(root.allToplevels);
-        root.customOrder = root.customOrder.filter(function (top) { return top && open.has(top); });
+        var open = WindowModel.byWindow(root.allToplevels);
+        root.customOrder = root.customOrder.filter(function (top) { return WindowModel.has(open, top); });
         root.sessionToplevels = WindowOrder.arrange(root.listedToplevels(), root.customOrder);
         root.captureSessionAspectRatios();
         root.captureSessionIpc();
@@ -1601,18 +1602,18 @@ Item {
         if (!root.surfaceMounted && !root.openingPending)
             return false;
         var current = root.listedToplevels();
-        var listed = new Set(current);
-        var next = root.sessionToplevels.filter(function (top) { return listed.has(top); });
-        var kept = new Set(next);
-        next = next.concat(WindowOrder.desktopOrder(current.filter(function (top) { return !kept.has(top); })));
+        var listed = WindowModel.byWindow(current);
+        var next = root.sessionToplevels.filter(function (top) { return WindowModel.has(listed, top); });
+        var kept = WindowModel.byWindow(next);
+        next = next.concat(WindowOrder.desktopOrder(current.filter(function (top) { return !WindowModel.has(kept, top); })));
         if (root.toplevelListsEqual(next, root.sessionToplevels))
             return false;
 
-        var ratios = new Map();
-        for (var index = 0; index < next.length; index++)
-            ratios.set(next[index], root.sessionAspectRatios.get(next[index]) || root.liveAspectRatioFor(next[index]));
+        var shapes = root.sessionAspectRatios;
         root.sessionToplevels = next;
-        root.sessionAspectRatios = ratios;
+        root.sessionAspectRatios = WindowModel.byWindow(next, function (top) {
+            return shapes[WindowModel.keyFor(top)] || root.liveAspectRatioFor(top);
+        });
         root.captureSessionIpc();
         root.modelRevision++;
         // A window opening or closing retiles its neighbours, and Hyprland
@@ -1622,17 +1623,11 @@ Item {
     }
 
     function captureSessionAspectRatios() {
-        var ratios = new Map();
-        for (var index = 0; index < root.sessionToplevels.length; index++)
-            ratios.set(root.sessionToplevels[index], root.liveAspectRatioFor(root.sessionToplevels[index]));
-        root.sessionAspectRatios = ratios;
+        root.sessionAspectRatios = WindowModel.byWindow(root.sessionToplevels, function (top) { return root.liveAspectRatioFor(top); });
     }
 
     function captureSessionIpc() {
-        var snapshot = new Map();
-        for (var index = 0; index < root.sessionToplevels.length; index++)
-            snapshot.set(root.sessionToplevels[index], WindowModel.ipcFor(root.sessionToplevels[index]));
-        root.sessionIpc = snapshot;
+        root.sessionIpc = WindowModel.byWindow(root.sessionToplevels, function (top) { return WindowModel.ipcFor(top); });
     }
 
     function formatWorkspaceLabel(name) {
@@ -1703,7 +1698,7 @@ Item {
         for (var index = 0; index < candidates.length; index++) {
             var top = candidates[index];
             // Read as of the last update, and only what the filter needs.
-            var ipc = root.sessionIpc.get(top);
+            var ipc = root.sessionIpc[WindowModel.keyFor(top)];
             if (root.workspaceScope === "current" && !WindowModel.isOnWorkspace(top, currentWorkspace, ipc))
                 continue;
             if (root.overviewMode === "app-windows" && !WindowModel.matchesApp(top, root.appKey, ipc))
@@ -1719,8 +1714,8 @@ Item {
     function sameToplevels(left, right) {
         if (left.length !== right.length)
             return false;
-        var listed = new Set(right);
-        return left.every(function (top) { return listed.has(top); });
+        var listed = WindowModel.byWindow(right);
+        return left.every(function (top) { return WindowModel.has(listed, top); });
     }
 
     function toplevelListsEqual(left, right) {
@@ -1737,7 +1732,7 @@ Item {
     }
 
     function aspectRatioFor(top) {
-        var ratio = root.surfaceMounted ? root.sessionAspectRatios.get(top) : 0;
+        var ratio = root.surfaceMounted ? root.sessionAspectRatios[WindowModel.keyFor(top)] : 0;
         return ratio > 0 ? ratio : root.liveAspectRatioFor(top);
     }
 
@@ -2651,8 +2646,8 @@ Item {
                 return root.toplevelsForScreen(String(modelData.name || ""));
             }
             property var screenToplevels: []
-            // Each listed window's place in screenToplevels.
-            readonly property var screenSlots: new Map(overviewWindow.screenToplevels.map(function (top, index) { return [top, index]; }))
+            // Each listed window's place in screenToplevels, by WindowModel.keyFor.
+            readonly property var screenSlots: WindowModel.byWindow(overviewWindow.screenToplevels, function (top, index) { return index; })
 
             function syncScreenToplevels() {
                 if (!root.toplevelListsEqual(overviewWindow.screenToplevels, overviewWindow.screenToplevelsSource))
@@ -2700,17 +2695,18 @@ Item {
                 overviewWindow.syncScreenToplevels();
                 overviewWindow.syncCardToplevels();
             }
-            // Each window's card, kept as the Repeater adds and removes them.
-            // The Map changes in place; cardsRevision tells bindings it did.
-            readonly property var cards: new Map()
+            // Each window's card by WindowModel.keyFor, kept as the Repeater
+            // adds and removes them. It changes in place; cardsRevision tells
+            // bindings it did.
+            readonly property var cards: ({})
             property int cardsRevision: 0
             // A window's card capture, which its workspace thumbnail draws
             // instead of capturing the window a second time.
             function captureItemFor(top) {
                 var revision = overviewWindow.cardsRevision;
-                var card = overviewWindow.cards.get(top);
+                var card = overviewWindow.cards[WindowModel.keyFor(top)];
                 // A card outside the layout has no size to draw from.
-                return card && card.inLayout ? card.captureItem : null; // qmllint disable missing-property
+                return card && card.modelData === top && card.inLayout ? card.captureItem : null; // qmllint disable missing-property
             }
             // Whether any card here has a place on screen to fly home to.
             function anyCardLands() {
@@ -2938,11 +2934,12 @@ Item {
                                 id: cardRepeater
                                 model: overviewWindow.cardToplevels
                                 onItemAdded: function (index, item) {
-                                    overviewWindow.cards.set(item.modelData, item); // qmllint disable missing-property
+                                    overviewWindow.cards[WindowModel.keyFor(item.modelData)] = item; // qmllint disable missing-property
                                 }
                                 onItemRemoved: function (index, item) {
-                                    if (overviewWindow.cards.get(item.modelData) === item) // qmllint disable missing-property
-                                        overviewWindow.cards.delete(item.modelData); // qmllint disable missing-property
+                                    var key = WindowModel.keyFor(item.modelData); // qmllint disable missing-property
+                                    if (overviewWindow.cards[key] === item)
+                                        delete overviewWindow.cards[key];
                                 }
 
                                 delegate: WindowCard {

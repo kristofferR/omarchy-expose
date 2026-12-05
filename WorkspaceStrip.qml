@@ -215,7 +215,7 @@ Item {
                 width: strip.thumbWidth
                 height: strip.thumbHeight + strip.labelHeight
 
-                readonly property var windowsSource: strip.workspaceWindows.get(thumb.workspaceId) || []
+                readonly property var windowsSource: strip.workspaceWindows[thumb.workspaceId] || []
                 property var windows: []
                 onWindowsSourceChanged: {
                     if (!strip.controller.toplevelListsEqual(thumb.windows, thumb.windowsSource))
