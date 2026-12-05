@@ -78,6 +78,46 @@ TestCase {
         toplevel.destroy();
     }
 
+    function test_looksWindowsUpByIdentity() {
+        var first = createToplevel();
+        var second = createToplevel();
+        var other = createToplevel();
+        // The same address, as a window closed and another opened can have.
+        verify(WindowModel.keyFor(first) !== WindowModel.keyFor(second));
+        var windows = WindowModel.byWindow([first, second]);
+        verify(WindowModel.has(windows, first) && WindowModel.has(windows, second));
+        verify(!WindowModel.has(windows, other));
+        verify(!WindowModel.has(windows, null));
+        compare(WindowModel.byWindow([first, second], function (top, index) { return index; })[WindowModel.keyFor(second)], 1);
+        compare(WindowModel.keyFor({ address: "b2" }), "b2");
+        // A deleted window, as the previous opening's list can still hold.
+        other.destroy();
+        wait(0);
+        compare(WindowModel.keyFor(other), "");
+        verify(!WindowModel.has(windows, other));
+        first.destroy();
+        second.destroy();
+    }
+
+    property var keyedWindows: []
+    property var keyedRebuilds: ({ count: 0 })
+    readonly property var keyedIndex: {
+        testCase.keyedRebuilds.count++;
+        return WindowModel.byWindow(testCase.keyedWindows);
+    }
+
+    // Quickshell announces every window's address again on each refresh; an
+    // index over the windows must not be rebuilt once for each.
+    function test_keysTieNoBindingToTheWindow() {
+        testCase.keyedWindows = [createToplevel(), createToplevel()];
+        var before = testCase.keyedRebuilds.count;
+        testCase.keyedWindows.forEach(function (top) { top.addressChanged(); });
+        compare(testCase.keyedRebuilds.count, before);
+        compare(Object.keys(testCase.keyedIndex).length, 2);
+        testCase.keyedWindows.forEach(function (top) { top.destroy(); });
+        testCase.keyedWindows = [];
+    }
+
     function test_prefersWaylandAppIdWithNativeFallback() {
         var toplevel = createToplevel();
         compare(WindowModel.appIdFor(toplevel), "wayland.app");

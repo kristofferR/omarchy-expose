@@ -29,6 +29,12 @@ Item {
         || { name: strip.screenName, x: 0, y: 0, width: 0, height: 0 }
     readonly property string shownScreenName: strip.display.name
 
+    // Each workspace's windows, grouped once per update for all thumbnails.
+    readonly property var workspaceWindows: {
+        var revision = strip.controller.modelRevision;
+        return WorkspaceModel.windowsByWorkspace(strip.controller.allToplevels, strip.controller.sessionIpc);
+    }
+
     // Where a dragged card would land: a workspace id or "new" in dropTarget,
     // or in dropDisplay the name of a display, which stands for that display's
     // active workspace.
@@ -209,10 +215,7 @@ Item {
                 width: strip.thumbWidth
                 height: strip.thumbHeight + strip.labelHeight
 
-                readonly property var windowsSource: {
-                    var revision = strip.controller.modelRevision;
-                    return WorkspaceModel.windowsOn(strip.controller.allToplevels, thumb.workspaceId, strip.controller.sessionIpc);
-                }
+                readonly property var windowsSource: strip.workspaceWindows[thumb.workspaceId] || []
                 property var windows: []
                 onWindowsSourceChanged: {
                     if (!strip.controller.toplevelListsEqual(thumb.windows, thumb.windowsSource))

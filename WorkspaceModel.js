@@ -1,4 +1,5 @@
 .pragma library
+.import "WindowModel.js" as WindowModel
 
 // Omarchy gives every monitor its own block of ten workspace ids (1-10, 11-20,
 // ...), and Super+N goes to slot N of the focused monitor's block.
@@ -91,21 +92,29 @@ function slotForKey(key, scanCode) {
     return 0;
 }
 
-// The windows a workspace thumbnail draws. Grouped windows other than the
-// group's visible one are hidden. `ipcs` maps windows to their Hyprland
-// objects as of the overview's last update, read before the windows' own: a
-// refresh reports every window on its own, and reading the live objects would
-// rebuild the thumbnail once for each.
-function windowsOn(toplevels, workspaceId, ipcs) {
-    var result = [];
+// The windows each workspace thumbnail draws, by workspace id, from one pass
+// over the windows. Grouped windows other than the group's visible one are
+// hidden. `ipcs`, when given, holds the windows' Hyprland objects by
+// WindowModel.keyFor as of the overview's last update, and is read instead of
+// the windows' own: a refresh reports every window on its own, and reading the
+// live objects would regroup once for each. A window new since that update
+// counts as shown until the next one.
+function windowsByWorkspace(toplevels, ipcs) {
+    var result = {};
     for (var index = 0; index < toplevels.length; index++) {
         var top = toplevels[index];
         var workspace = top && top.workspace ? top.workspace : null;
-        if (!workspace || Number(workspace.id) !== Number(workspaceId))
+        // Only numbered workspaces have thumbnails.
+        if (!isNumbered(workspace))
             continue;
-        var ipc = (ipcs && ipcs.get(top)) || top.lastIpcObject;
-        if (!ipc || ipc.hidden !== true)
-            result.push(top);
+        var ipc = ipcs ? ipcs[WindowModel.keyFor(top)] : top.lastIpcObject;
+        if (ipc && ipc.hidden === true)
+            continue;
+        var id = Number(workspace.id);
+        if (result[id])
+            result[id].push(top);
+        else
+            result[id] = [top];
     }
     return result;
 }

@@ -11,6 +11,7 @@ TestCase {
     function window(name, monitor, workspaceId, x, y, workspaceName) {
         return {
             name: name,
+            address: name,
             monitor: monitor,
             workspace: { id: workspaceId, name: workspaceName || String(workspaceId) },
             lastIpcObject: { at: [x, y] }

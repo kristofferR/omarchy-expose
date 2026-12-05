@@ -44,10 +44,15 @@ Item {
         onFileChanged: root.rescan()
     }
 
+    // Far more than any icon set draws. The rest fall back to the icon theme.
+    readonly property int maxIcons: 10000
+
     Process {
         id: scan
-        // Each link with its target. A missing directory lists nothing.
-        command: ["find", root.linksDir, "-maxdepth", "1", "-type", "l", "-name", "*.svg", "-printf", "%f\\t%l\\n"]
+        // Each link to a drawn icon with its target, up to maxIcons of them. A
+        // missing directory lists nothing.
+        command: ["sh", "-c", "find \"$1\" -maxdepth 1 -type l -name '*.svg' -lname \"$2/*\" -printf '%f\\t%l\\n' | head -n \"$3\"",
+            "sh", root.linksDir, root.drawnDir.replace(/[\\*?[\]]/g, "\\$&"), String(root.maxIcons)]
         stdout: StdioCollector {
             onStreamFinished: {
                 var paths = {};

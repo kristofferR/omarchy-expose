@@ -14,6 +14,9 @@ Ui.BorderSurface {
     required property var modelData
     required property var controller
     required property var screenToplevels
+    // Each listed window's place in screenToplevels, by WindowModel.keyFor,
+    // so a card finds its own without searching the list.
+    required property var screenSlots
     required property bool acceptsKeyboard
     required property var windowLayout
     // The display in the grid's coordinates, which Quick Look grows within.
@@ -26,7 +29,10 @@ Ui.BorderSurface {
     // The window's capture, which workspace thumbnails draw from too.
     readonly property alias captureItem: captureLayer
     // Position in the filtered list; -1 hides the card.
-    readonly property int slot: card.screenToplevels.indexOf(modelData)
+    readonly property int slot: {
+        var slot = card.screenSlots[WindowModel.keyFor(modelData)];
+        return slot === undefined ? -1 : slot;
+    }
     readonly property bool inLayout: slot >= 0
     // The close button is its own hover target, so the card counts as
     // hovered while the pointer is on it too.
@@ -258,7 +264,7 @@ Ui.BorderSurface {
     borderSpec: integratedFooter && glideChrome > 0.5 ? outlineSpec : Border.none()
     // Quick Look dims and locks only the grid it opened on.
     readonly property bool previewOnThisScreen: card.controller.previewToplevel !== null
-        && card.screenToplevels.indexOf(card.controller.previewToplevel) !== -1
+        && card.screenSlots[WindowModel.keyFor(card.controller.previewToplevel)] !== undefined
     opacity: (card.previewOnThisScreen
         ? (previewed ? 1 : 0.28)
         // Glide keeps previews opaque over their windows, dimming the
@@ -309,8 +315,12 @@ Ui.BorderSurface {
             cardMouse.mayDrag = false;
             if (!card.dragging)
                 return;
-            // The grid may have changed under a still pointer, as Tab does.
-            card.aimReorder(cardMouse.mapToItem(null, mouse.x, mouse.y));
+            // The grid and the strip may have changed under a still pointer,
+            // as Tab does, so the drop goes where the pointer is now.
+            var point = cardMouse.mapToItem(null, mouse.x, mouse.y);
+            card.aimReorder(point);
+            if (card.canDragToStrip)
+                card.workspaceStrip.dragTo(null, point.x, point.y);
             card.endDrag(true);
         }
         onCanceled: {
