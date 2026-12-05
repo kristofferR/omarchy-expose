@@ -73,8 +73,10 @@ TestCase {
             {workspace: {id: 3}, lastIpcObject: {hidden: true}},
             {workspace: {id: 4}, lastIpcObject: {}}
         ];
-        compare(WorkspaceModel.windowsOn(tops, 3).length, 1);
+        var byWorkspace = WorkspaceModel.windowsByWorkspace(tops);
+        compare(byWorkspace.get(3), [tops[0]]);
+        compare(byWorkspace.get(4), [tops[2]]);
         // The overview's copy is read in place of a window's own.
-        compare(WorkspaceModel.windowsOn(tops, 3, new Map([[tops[1], {}]])).length, 2);
+        compare(WorkspaceModel.windowsByWorkspace(tops, new Map([[tops[1], {}]])).get(3), [tops[0], tops[1]]);
     }
 }

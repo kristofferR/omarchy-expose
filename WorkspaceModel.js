@@ -91,21 +91,28 @@ function slotForKey(key, scanCode) {
     return 0;
 }
 
-// The windows a workspace thumbnail draws. Grouped windows other than the
-// group's visible one are hidden. `ipcs` maps windows to their Hyprland
-// objects as of the overview's last update, read before the windows' own: a
-// refresh reports every window on its own, and reading the live objects would
-// rebuild the thumbnail once for each.
-function windowsOn(toplevels, workspaceId, ipcs) {
-    var result = [];
+// The windows each workspace thumbnail draws, by workspace id, from one pass
+// over the windows. Grouped windows other than the group's visible one are
+// hidden. `ipcs` maps windows to their Hyprland objects as of the overview's
+// last update, read before the windows' own: a refresh reports every window on
+// its own, and reading the live objects would rebuild the thumbnails once for
+// each.
+function windowsByWorkspace(toplevels, ipcs) {
+    var result = new Map();
     for (var index = 0; index < toplevels.length; index++) {
         var top = toplevels[index];
         var workspace = top && top.workspace ? top.workspace : null;
-        if (!workspace || Number(workspace.id) !== Number(workspaceId))
+        if (!workspace)
             continue;
         var ipc = (ipcs && ipcs.get(top)) || top.lastIpcObject;
-        if (!ipc || ipc.hidden !== true)
-            result.push(top);
+        if (ipc && ipc.hidden === true)
+            continue;
+        var id = Number(workspace.id);
+        var windows = result.get(id);
+        if (windows)
+            windows.push(top);
+        else
+            result.set(id, [top]);
     }
     return result;
 }

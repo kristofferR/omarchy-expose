@@ -1717,7 +1717,10 @@ Item {
     // Whether two lists hold the same windows, in any order. A card's place
     // comes from its slot, so a new order alone needs no new cards.
     function sameToplevels(left, right) {
-        return left.length === right.length && left.every(function (top) { return right.indexOf(top) !== -1; });
+        if (left.length !== right.length)
+            return false;
+        var listed = new Set(right);
+        return left.every(function (top) { return listed.has(top); });
     }
 
     function toplevelListsEqual(left, right) {
@@ -2640,10 +2643,23 @@ Item {
                     return [focused, keyCatcher];
                 return focused && focused !== keyCatcher ? [keyCatcher, focused] : [keyCatcher];
             }
-            readonly property var screenToplevels: {
+            // The grid's windows in order. Reassigned only when they change, as
+            // every card looks itself up here: a refresh that moves nothing
+            // updates no card.
+            readonly property var screenToplevelsSource: {
                 var revision = root.modelRevision;
                 return root.toplevelsForScreen(String(modelData.name || ""));
             }
+            property var screenToplevels: []
+            // Each listed window's place in screenToplevels.
+            readonly property var screenSlots: new Map(overviewWindow.screenToplevels.map(function (top, index) { return [top, index]; }))
+
+            function syncScreenToplevels() {
+                if (!root.toplevelListsEqual(overviewWindow.screenToplevels, overviewWindow.screenToplevelsSource))
+                    overviewWindow.screenToplevels = overviewWindow.screenToplevelsSource;
+            }
+
+            onScreenToplevelsSourceChanged: overviewWindow.syncScreenToplevels()
             // The grid's cards in desktop coordinates, alongside screenToplevels,
             // so arrow keys can cross from one display's grid to the next.
             function navigationRects() {
@@ -2671,24 +2687,30 @@ Item {
             property var cardToplevels: []
 
             function syncCardToplevels() {
-                if (!root.sameToplevels(overviewWindow.cardToplevels, overviewWindow.cardToplevelsSource))
-                    overviewWindow.cardToplevels = overviewWindow.cardToplevelsSource;
+                if (root.sameToplevels(overviewWindow.cardToplevels, overviewWindow.cardToplevelsSource))
+                    return;
+                overviewWindow.cardToplevels = overviewWindow.cardToplevelsSource;
+                // The Repeater has rebuilt every card by now. Thumbnails look
+                // the new ones up once, not once for each card added or removed.
+                overviewWindow.cardsRevision++;
             }
 
             onCardToplevelsSourceChanged: overviewWindow.syncCardToplevels()
-            Component.onCompleted: overviewWindow.syncCardToplevels()
+            Component.onCompleted: {
+                overviewWindow.syncScreenToplevels();
+                overviewWindow.syncCardToplevels();
+            }
+            // Each window's card, kept as the Repeater adds and removes them.
+            // The Map changes in place; cardsRevision tells bindings it did.
+            readonly property var cards: new Map()
+            property int cardsRevision: 0
             // A window's card capture, which its workspace thumbnail draws
             // instead of capturing the window a second time.
-            property int cardsRevision: 0
             function captureItemFor(top) {
                 var revision = overviewWindow.cardsRevision;
-                for (var index = 0; index < cardRepeater.count; index++) {
-                    var card = cardRepeater.itemAt(index);
-                    // A card outside the layout has no size to draw from.
-                    if (card && card.modelData === top) // qmllint disable missing-property
-                        return card.inLayout ? card.captureItem : null; // qmllint disable missing-property
-                }
-                return null;
+                var card = overviewWindow.cards.get(top);
+                // A card outside the layout has no size to draw from.
+                return card && card.inLayout ? card.captureItem : null; // qmllint disable missing-property
             }
             // Whether any card here has a place on screen to fly home to.
             function anyCardLands() {
@@ -2915,12 +2937,18 @@ Item {
                             Repeater {
                                 id: cardRepeater
                                 model: overviewWindow.cardToplevels
-                                onItemAdded: overviewWindow.cardsRevision++
-                                onItemRemoved: overviewWindow.cardsRevision++
+                                onItemAdded: function (index, item) {
+                                    overviewWindow.cards.set(item.modelData, item); // qmllint disable missing-property
+                                }
+                                onItemRemoved: function (index, item) {
+                                    if (overviewWindow.cards.get(item.modelData) === item) // qmllint disable missing-property
+                                        overviewWindow.cards.delete(item.modelData); // qmllint disable missing-property
+                                }
 
                                 delegate: WindowCard {
                                     controller: root
                                     screenToplevels: overviewWindow.screenToplevels
+                                    screenSlots: overviewWindow.screenSlots
                                     acceptsKeyboard: overviewWindow.acceptsKeyboard || root.multiMonitorMode === "all-monitors"
                                     workspaceStrip: workspaceStripLoader.item
                                     screenName: overviewWindow.screenName
