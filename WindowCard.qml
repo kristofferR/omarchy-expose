@@ -315,8 +315,12 @@ Ui.BorderSurface {
             cardMouse.mayDrag = false;
             if (!card.dragging)
                 return;
-            // The grid may have changed under a still pointer, as Tab does.
-            card.aimReorder(cardMouse.mapToItem(null, mouse.x, mouse.y));
+            // The grid and the strip may have changed under a still pointer,
+            // as Tab does, so the drop goes where the pointer is now.
+            var point = cardMouse.mapToItem(null, mouse.x, mouse.y);
+            card.aimReorder(point);
+            if (card.canDragToStrip)
+                card.workspaceStrip.dragTo(null, point.x, point.y);
             card.endDrag(true);
         }
         onCanceled: {
