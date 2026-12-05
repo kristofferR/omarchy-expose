@@ -90,9 +90,13 @@ TestCase {
         verify(!WindowModel.has(windows, null));
         compare(WindowModel.byWindow([first, second], function (top, index) { return index; })[WindowModel.keyFor(second)], 1);
         compare(WindowModel.keyFor({ address: "b2" }), "b2");
+        // A deleted window, as the previous opening's list can still hold.
+        other.destroy();
+        wait(0);
+        compare(WindowModel.keyFor(other), "");
+        verify(!WindowModel.has(windows, other));
         first.destroy();
         second.destroy();
-        other.destroy();
     }
 
     property var keyedWindows: []

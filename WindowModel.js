@@ -41,7 +41,9 @@ function addressFor(toplevel) {
 // goes by its address. Qt's JS Map and Set compare keys one by one, so a
 // lookup through them costs as much as indexOf; an object's keys are hashed.
 function keyFor(toplevel) {
-    if (!toplevel)
+    // A window Quickshell has deleted, still held in an older list, has no
+    // string form left and matches no window.
+    if (!toplevel || typeof toplevel.toString !== "function")
         return "";
     var pointer = /\(0x[0-9a-fA-F]+/.exec(String(toplevel));
     return pointer ? pointer[0] : String(toplevel.address || "");
