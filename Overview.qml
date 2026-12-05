@@ -336,10 +336,10 @@ Item {
     property var sessionToplevels: []
     // Each session window's card shape, by WindowModel.keyFor.
     property var sessionAspectRatios: ({})
-    // Each session window's Hyprland object as of the last update, by
-    // WindowModel.keyFor, which the grid's lists read instead of the window's
-    // own. A refresh reports every window on its own; lists reading the live
-    // objects would be rebuilt, and the grid with them, once for each.
+    // Each window's Hyprland object as of the last update, by
+    // WindowModel.keyFor, which the grid and the strip read instead of the
+    // window's own. A refresh reports every window on its own; lists reading
+    // the live objects would be rebuilt, and the grid with them, once for each.
     property var sessionIpc: ({})
     readonly property var allToplevels: Hyprland.toplevels ? Hyprland.toplevels.values : []
     // Every display's place on the desktop, as Hyprland reports it, for
@@ -1626,8 +1626,10 @@ Item {
         root.sessionAspectRatios = WindowModel.byWindow(root.sessionToplevels, function (top) { return root.liveAspectRatioFor(top); });
     }
 
+    // Every window's, not only the listed ones': the strip draws windows the
+    // grid leaves out, such as one still waiting for its Wayland handle.
     function captureSessionIpc() {
-        root.sessionIpc = WindowModel.byWindow(root.sessionToplevels, function (top) { return WindowModel.ipcFor(top); });
+        root.sessionIpc = WindowModel.byWindow(root.allToplevels, function (top) { return WindowModel.ipcFor(top); });
     }
 
     function formatWorkspaceLabel(name) {

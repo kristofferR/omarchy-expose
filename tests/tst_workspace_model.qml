@@ -71,12 +71,16 @@ TestCase {
         var tops = [
             {address: "a1", workspace: {id: 3}, lastIpcObject: {}},
             {address: "a2", workspace: {id: 3}, lastIpcObject: {hidden: true}},
-            {address: "a3", workspace: {id: 4}, lastIpcObject: {}}
+            {address: "a3", workspace: {id: 4}, lastIpcObject: {}},
+            {address: "a4", workspace: {id: -98, name: "special:scratchpad"}, lastIpcObject: {}}
         ];
         var byWorkspace = WorkspaceModel.windowsByWorkspace(tops);
         compare(byWorkspace[3], [tops[0]]);
         compare(byWorkspace[4], [tops[2]]);
-        // The overview's copy is read in place of a window's own.
+        compare(byWorkspace[-98], undefined);
+        // The overview's copy is read in place of a window's own, and a window
+        // it does not have yet is shown.
         compare(WorkspaceModel.windowsByWorkspace(tops, {a2: {}})[3], [tops[0], tops[1]]);
+        compare(WorkspaceModel.windowsByWorkspace(tops, {a1: {hidden: true}})[3], [tops[1]]);
     }
 }

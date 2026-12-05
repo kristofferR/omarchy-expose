@@ -94,18 +94,20 @@ function slotForKey(key, scanCode) {
 
 // The windows each workspace thumbnail draws, by workspace id, from one pass
 // over the windows. Grouped windows other than the group's visible one are
-// hidden. `ipcs` holds windows' Hyprland objects by WindowModel.keyFor as of
-// the overview's last update, read before the windows' own: a refresh reports
-// every window on its own, and reading the live objects would rebuild the
-// thumbnails once for each.
+// hidden. `ipcs`, when given, holds the windows' Hyprland objects by
+// WindowModel.keyFor as of the overview's last update, and is read instead of
+// the windows' own: a refresh reports every window on its own, and reading the
+// live objects would regroup once for each. A window new since that update
+// counts as shown until the next one.
 function windowsByWorkspace(toplevels, ipcs) {
     var result = {};
     for (var index = 0; index < toplevels.length; index++) {
         var top = toplevels[index];
         var workspace = top && top.workspace ? top.workspace : null;
-        if (!workspace)
+        // Only numbered workspaces have thumbnails.
+        if (!isNumbered(workspace))
             continue;
-        var ipc = (ipcs && ipcs[WindowModel.keyFor(top)]) || top.lastIpcObject;
+        var ipc = ipcs ? ipcs[WindowModel.keyFor(top)] : top.lastIpcObject;
         if (ipc && ipc.hidden === true)
             continue;
         var id = Number(workspace.id);
