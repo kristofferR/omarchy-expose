@@ -381,6 +381,7 @@ Item {
     // The window chosen to close onto. It is focused as soon as the overview
     // lets go of the keyboard, so its preview lands on top of its own kind.
     property var glideLandingTop: null
+    property int activationRestoreWorkspaceId: -1
     // The workspace each display is about to show, by display name, when the
     // overview closes onto another workspace: its GlideMotion.workspaceKey.
     // Previews then land on the windows that will be there, not on the ones
@@ -520,6 +521,7 @@ Item {
         root.pendingActivation = null;
         root.pendingWorkspace = null;
         root.glideLandingTop = null;
+        root.activationRestoreWorkspaceId = -1;
         root.glideLandingWorkspaces = {};
         root.closingWorkspaces = null;
         root.draggedToplevel = null;
@@ -1408,7 +1410,39 @@ Item {
         var special = !workspace || String(workspace.name || "").indexOf("special:") === 0;
         var ipc = WindowModel.ipcFor(top);
         root.setGlideLanding(special || !ipc ? "" : GlideMotion.workspaceKey(ipc.workspace), special ? null : workspace.monitor);
+        var monitor = Hyprland.focusedMonitor;
+        root.activationRestoreWorkspaceId = WindowModel.isMinimized(top) && monitor && monitor.activeWorkspace
+            ? Number(monitor.activeWorkspace.id) : -1;
+        if (root.minimizeFloatingOnTiledActivation) {
+            var address = WindowModel.addressFor(top);
+            if (address)
+                root.minimizeFloatsBeforeDismiss(address, root.activationRestoreWorkspaceId);
+        }
         root.dismiss();
+    }
+
+    // Do the moves under the overview, before its exit can expose the desktop.
+    // Leave focus to dispatchPendingActivation after the keyboard is released.
+    function minimizeFloatsBeforeDismiss(address, restoreWorkspaceId) {
+        var move = "local chosen = hl.get_window('address:" + address + "')"
+            + "; if chosen and not chosen.floating then"
+            + " local workspace = chosen.workspace and chosen.workspace.id"
+            + "; if chosen.workspace and chosen.workspace.name == 'special:minimized' then workspace = " + restoreWorkspaceId + " end"
+            + "; if workspace and workspace >= 1 then"
+            + " local origin = 'omarchy-minimized-from-' .. workspace"
+            + "; for _, other in ipairs(hl.get_workspace_windows(tostring(workspace))) do"
+            + " if other.floating and not other.pinned and other.pid ~= chosen.pid"
+            + " and not (other.class or ''):match('^[Xx]dg%-desktop%-portal') then"
+            + " local window = 'address:' .. other.address"
+            + "; for _, rawTag in ipairs(other.tags or {}) do"
+            + " local tag = rawTag:gsub('%*$', '')"
+            + "; if tag ~= origin and tag:match('^omarchy%-minimized%-from%-%d+$') then"
+            + " hl.dispatch(hl.dsp.window.tag({ tag = '-' .. tag, window = window }))"
+            + " end end"
+            + "; hl.dispatch(hl.dsp.window.tag({ tag = '+' .. origin, window = window }))"
+            + "; hl.dispatch(hl.dsp.window.move({ workspace = 'special:minimized', follow = false, window = window }))"
+            + " end end end end";
+        Hyprland.dispatch("(function() " + move + " end)");
     }
 
     // A connector name that is safe to put in a Lua string.
@@ -1575,29 +1609,9 @@ Item {
             + " end"
             + " if not shown then hl.dispatch(hl.dsp.window.center({ " + target + " })) end"
             + " end; " + focus;
-        if (root.minimizeFloatingOnTiledActivation) {
-            // Resolve the destination in Hyprland after any restore from the
-            // dock. Move the floats before focusing the selected tile.
-            focus = "local chosen = hl.get_window('address:" + address + "')"
-                + "; if chosen and not chosen.floating and chosen.workspace and chosen.workspace.id >= 1 then"
-                + " local origin = 'omarchy-minimized-from-' .. chosen.workspace.id"
-                + "; for _, other in ipairs(hl.get_workspace_windows(tostring(chosen.workspace.id))) do"
-                + " if other.floating and not other.pinned and other.pid ~= chosen.pid"
-                + " and not (other.class or ''):match('^[Xx]dg%-desktop%-portal') then"
-                + " local window = 'address:' .. other.address"
-                + "; for _, rawTag in ipairs(other.tags or {}) do"
-                + " local tag = rawTag:gsub('%*$', '')"
-                + "; if tag ~= origin and tag:match('^omarchy%-minimized%-from%-%d+$') then"
-                + " hl.dispatch(hl.dsp.window.tag({ tag = '-' .. tag, window = window }))"
-                + " end end"
-                + "; hl.dispatch(hl.dsp.window.tag({ tag = '+' .. origin, window = window }))"
-                + "; hl.dispatch(hl.dsp.window.move({ workspace = 'special:minimized', follow = false, window = window }))"
-                + " end end end; " + focus;
-        }
         // A window minimized to the dock comes back to the workspace in front
         // of the user, on top and without animating in, as the dock restores it.
-        var monitor = Hyprland.focusedMonitor;
-        var workspaceId = monitor && monitor.activeWorkspace ? Number(monitor.activeWorkspace.id) : -1;
+        var workspaceId = root.activationRestoreWorkspaceId;
         if (WindowModel.isMinimized(top) && workspaceId >= 1) {
             focus = "hl.dispatch(hl.dsp.window.set_prop({ prop = 'no_anim', value = '1', " + target + " })); "
                 + "hl.dispatch(hl.dsp.window.move({ workspace = '" + workspaceId + "', follow = false, " + target + " })); "
@@ -1632,6 +1646,12 @@ Item {
     // empty), or null when it is not on screen.
     function glideStartRectFor(top, screenName) {
         var ipc = WindowModel.ipcFor(top);
+        // Glide latches its landing rectangles before the compositor model
+        // reports the moves. Let those cards fade in place as minimized cards.
+        if (root.minimizeFloatingOnTiledActivation && root.glideLandingTop
+                && WindowModel.willMinimizeForTiledActivation(ipc, WindowModel.ipcFor(root.glideLandingTop),
+                    root.activationRestoreWorkspaceId))
+            return null;
         var monitors = Hyprland.monitors ? Hyprland.monitors.values : [];
         for (var index = 0; index < monitors.length; index++) {
             var monitor = monitors[index];
