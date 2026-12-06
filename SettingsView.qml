@@ -1509,8 +1509,8 @@ Item {
                         }
 
                         SettingRow {
-                            label: "Minimize floating windows when selecting a tiled window"
-                            description: "Move floating windows on the selected tile's workspace to Minimized, keeping pinned windows and dialogs for the selected app visible."
+                            label: "Minimize unselected floating windows"
+                            description: "When you select a tiled window, move floating windows on its workspace to Minimized, keeping pinned windows and dialogs for the selected app visible."
 
                             Item { Layout.fillWidth: true }
 
