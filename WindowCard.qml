@@ -218,7 +218,7 @@ Ui.BorderSurface {
         card.controller.glideCaptureWaiting(waiting);
     }
     readonly property real glideStackZ: GlideMotion.stackZ(WindowModel.ipcFor(card.modelData),
-        card.modelData === card.controller.glideLandingTop)
+        card.modelData === card.controller.glideLandingTop, Boolean(card.glideStart))
     // On the desktop end the previews are only stand-ins for their windows:
     // hidden before the overview opens and once a closing has landed (the
     // overlay can stay a moment longer, while the windows may change).
@@ -254,7 +254,7 @@ Ui.BorderSurface {
     width: layoutRect.width
     height: layoutRect.height
     // Previews in flight pass over the ones that only grow or fade in place.
-    z: glideActive ? glideStackZ + (glideStart ? 2 : 0) + (previewed ? 20 : 0) : (dragging || dragX !== 0 || dragY !== 0 ? 20 : (previewed ? 11 : (exitingPreview ? 10 : (lifted ? 1 : 0))))
+    z: glideActive ? glideStackZ + (previewed ? 20 : 0) : (dragging || dragX !== 0 || dragY !== 0 ? 20 : (previewed ? 11 : (exitingPreview ? 10 : (lifted ? 1 : 0))))
     scale: lifted ? 1 + 0.04 * glideChrome : 1
     radius: integratedFooter ? Style.cornerRadius : 0
     readonly property color integratedColor: Commons.Color.menu.background

@@ -382,6 +382,8 @@ Item {
     // lets go of the keyboard, so its preview lands on top of its own kind.
     property var glideLandingTop: null
     property int activationRestoreWorkspaceId: -1
+    property bool awaitingFloatingActivation: false
+    property int floatingActivationSequence: 0
     // The workspace each display is about to show, by display name, when the
     // overview closes onto another workspace: its GlideMotion.workspaceKey.
     // Previews then land on the windows that will be there, not on the ones
@@ -522,6 +524,8 @@ Item {
         root.pendingWorkspace = null;
         root.glideLandingTop = null;
         root.activationRestoreWorkspaceId = -1;
+        root.awaitingFloatingActivation = false;
+        floatingActivationTimeout.stop();
         root.glideLandingWorkspaces = {};
         root.closingWorkspaces = null;
         root.draggedToplevel = null;
@@ -604,9 +608,8 @@ Item {
         if (root.backgroundBlurReleasePhase > 0)
             return;
         if (root.surfaceMounted) {
-            if (root.glideStyle && root.motionSettled && !root.glideAnythingLands())
-                root.glideFading = true;
-            root.animateMotionTo(0);
+            if (!root.awaitingFloatingActivation)
+                root.beginExitMotion();
             return;
         }
         overviewMotionAnimation.stop();
@@ -617,6 +620,31 @@ Item {
         backgroundBlurSession.running = false;
         root.clearOverviewScreen();
         root.finishDismiss();
+    }
+
+    function beginExitMotion() {
+        if (root.glideStyle && root.motionSettled && !root.glideAnythingLands())
+            root.glideFading = true;
+        root.animateMotionTo(0);
+    }
+
+    function finishFloatingActivation() {
+        if (!root.awaitingFloatingActivation)
+            return;
+        root.awaitingFloatingActivation = false;
+        floatingActivationTimeout.stop();
+        root.beginExitMotion();
+    }
+
+    Timer {
+        id: floatingActivationTimeout
+        // The compositor normally acknowledges the dispatch before this.
+        interval: 300
+        onTriggered: {
+            if (root.pendingActivation)
+                root.dispatchPendingActivation();
+            root.finishFloatingActivation();
+        }
     }
 
     function dismiss() {
@@ -1409,13 +1437,25 @@ Item {
         var workspace = top.workspace;
         var special = !workspace || String(workspace.name || "").indexOf("special:") === 0;
         var ipc = WindowModel.ipcFor(top);
-        root.setGlideLanding(special || !ipc ? "" : GlideMotion.workspaceKey(ipc.workspace), special ? null : workspace.monitor);
         var monitor = Hyprland.focusedMonitor;
         root.activationRestoreWorkspaceId = WindowModel.isMinimized(top) && monitor && monitor.activeWorkspace
             ? Number(monitor.activeWorkspace.id) : -1;
+        var floating = ipc.floating === true;
+        if (floating && root.activationRestoreWorkspaceId >= 1)
+            root.setGlideLanding(String(root.activationRestoreWorkspaceId), monitor);
+        else
+            root.setGlideLanding(special ? "" : GlideMotion.workspaceKey(ipc.workspace), special ? null : workspace.monitor);
         var address = WindowModel.addressFor(top);
-        if (address)
+        if (address && root.minimizeFloatingOnTiledActivation && !floating)
             root.prepareActivationBeforeDismiss(address, root.activationRestoreWorkspaceId);
+        // A raise alone cannot show a minimized window or put a float over a
+        // fullscreen tile. Release the keyboard while the overview is still
+        // in place and start closing once Hyprland has applied the activation.
+        if (address && floating && root.surfaceMounted) {
+            root.floatingActivationSequence++;
+            root.awaitingFloatingActivation = true;
+            floatingActivationTimeout.restart();
+        }
         root.dismiss();
     }
 
@@ -1427,12 +1467,7 @@ Item {
     // Leave focus to dispatchPendingActivation after the keyboard is released.
     function prepareActivationBeforeDismiss(address, restoreWorkspaceId) {
         var prepare = "local chosen = hl.get_window('address:" + address + "')"
-            + "; if chosen and chosen.floating then " + root.raiseWindowCommand(address) + " end";
-        if (!root.minimizeFloatingOnTiledActivation) {
-            Hyprland.dispatch("(function() " + prepare + " end)");
-            return;
-        }
-        prepare += "; if chosen and not chosen.floating then"
+            + "; if chosen and not chosen.floating then"
             + " local workspace = chosen.workspace and chosen.workspace.id"
             + "; if chosen.workspace and chosen.workspace.name == 'special:minimized' then workspace = " + restoreWorkspaceId + " end"
             + "; if workspace and workspace >= 1 then"
@@ -1626,10 +1661,12 @@ Item {
             restoredAnimationTimer.targets.push(target);
             restoredAnimationTimer.restart();
         }
-        Hyprland.dispatch(root.moveCursorToWindow
-            ? "(function() " + focus + " end)"
-            : "(function() local p = hl.get_cursor_pos(); " + focus
-                + "; hl.dispatch(hl.dsp.cursor.move({ x = p.x, y = p.y })) end)");
+        if (!root.moveCursorToWindow)
+            focus = "local p = hl.get_cursor_pos(); " + focus
+                + "; hl.dispatch(hl.dsp.cursor.move({ x = p.x, y = p.y }))";
+        if (root.awaitingFloatingActivation)
+            focus += "; hl.dispatch(hl.dsp.event('expose:activation-ready:" + root.floatingActivationSequence + "'))";
+        Hyprland.dispatch("(function() " + focus + " end)");
     }
 
     // Keep every restore target when rapid activations restart the delay.
@@ -1653,6 +1690,11 @@ Item {
     // empty), or null when it is not on screen.
     function glideStartRectFor(top, screenName) {
         var ipc = WindowModel.ipcFor(top);
+        // The restore command has run, but the compositor model can still
+        // describe the chosen float as minimized when Glide latches its path.
+        if (top === root.glideLandingTop && ipc.floating === true && root.activationRestoreWorkspaceId >= 1
+                && ipc.workspace && ipc.workspace.name === WindowModel.MINIMIZED_WORKSPACE)
+            ipc = Object.assign({}, ipc, { workspace: { id: root.activationRestoreWorkspaceId } });
         // Glide latches its landing rectangles before the compositor model
         // reports the moves. Let those cards fade in place as minimized cards.
         if (root.minimizeFloatingOnTiledActivation && root.glideLandingTop
@@ -2296,6 +2338,8 @@ Item {
                 root.toggle();
             if (event && event.name === "custom" && String(event.data).indexOf(Gestures.eventPrefix) === 0)
                 root.runGesture(String(event.data).slice(Gestures.eventPrefix.length));
+            if (event && event.name === "custom" && event.data === "expose:activation-ready:" + root.floatingActivationSequence)
+                root.finishFloatingActivation();
             if (event && event.name === "fullscreen" && root.hotCornerIgnoreFullscreen)
                 Hyprland.refreshToplevels();
         }
