@@ -87,7 +87,7 @@ function workspaceName(toplevel) {
 // Omarchy parks windows minimized to the dock here.
 var MINIMIZED_WORKSPACE = "special:minimized";
 
-// Mirror the live Hyprland check in minimizeFloatsBeforeDismiss for Glide,
+// Mirror the live Hyprland check in prepareActivationBeforeDismiss for Glide,
 // which prepares its exit before the move is reflected in the IPC model.
 function willMinimizeForTiledActivation(candidate, chosen, restoreWorkspaceId) {
     if (!chosen.workspace || chosen.floating !== false || !candidate.workspace)

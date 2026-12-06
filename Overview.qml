@@ -1413,19 +1413,26 @@ Item {
         var monitor = Hyprland.focusedMonitor;
         root.activationRestoreWorkspaceId = WindowModel.isMinimized(top) && monitor && monitor.activeWorkspace
             ? Number(monitor.activeWorkspace.id) : -1;
-        if (root.minimizeFloatingOnTiledActivation) {
-            var address = WindowModel.addressFor(top);
-            if (address)
-                root.minimizeFloatsBeforeDismiss(address, root.activationRestoreWorkspaceId);
-        }
+        var address = WindowModel.addressFor(top);
+        if (address)
+            root.prepareActivationBeforeDismiss(address, root.activationRestoreWorkspaceId);
         root.dismiss();
     }
 
-    // Do the moves under the overview, before its exit can expose the desktop.
+    function raiseWindowCommand(address) {
+        return "hl.dispatch(hl.dsp.window.alter_zorder({ mode = 'top', window = 'address:" + address + "' }))";
+    }
+
+    // Change the stacking under the overview before it exposes the desktop.
     // Leave focus to dispatchPendingActivation after the keyboard is released.
-    function minimizeFloatsBeforeDismiss(address, restoreWorkspaceId) {
-        var move = "local chosen = hl.get_window('address:" + address + "')"
-            + "; if chosen and not chosen.floating then"
+    function prepareActivationBeforeDismiss(address, restoreWorkspaceId) {
+        var prepare = "local chosen = hl.get_window('address:" + address + "')"
+            + "; if chosen and chosen.floating then " + root.raiseWindowCommand(address) + " end";
+        if (!root.minimizeFloatingOnTiledActivation) {
+            Hyprland.dispatch("(function() " + prepare + " end)");
+            return;
+        }
+        prepare += "; if chosen and not chosen.floating then"
             + " local workspace = chosen.workspace and chosen.workspace.id"
             + "; if chosen.workspace and chosen.workspace.name == 'special:minimized' then workspace = " + restoreWorkspaceId + " end"
             + "; if workspace and workspace >= 1 then"
@@ -1442,7 +1449,7 @@ Item {
             + "; hl.dispatch(hl.dsp.window.tag({ tag = '+' .. origin, window = window }))"
             + "; hl.dispatch(hl.dsp.window.move({ workspace = 'special:minimized', follow = false, window = window }))"
             + " end end end end";
-        Hyprland.dispatch("(function() " + move + " end)");
+        Hyprland.dispatch("(function() " + prepare + " end)");
     }
 
     // A connector name that is safe to put in a Lua string.
@@ -1567,7 +1574,7 @@ Item {
         // Focus alone does not raise a floating window in Hyprland, so on a
         // floating workspace the chosen window would stay behind the ones
         // covering it. Raise it as well, as Omarchy's Alt+Tab and the dock do.
-        var raise = "hl.dispatch(hl.dsp.window.alter_zorder({ mode = 'top', " + target + " }))";
+        var raise = root.raiseWindowCommand(address);
         // Hyprland keeps a hidden stacking state on a workspace with a
         // maximized or fullscreen window W:
         //   W on top      the usual state once W is maximized or fullscreen
