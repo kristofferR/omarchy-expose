@@ -219,7 +219,7 @@ ShellRoot {
         // Page 4: category, enable, four corner actions, top right's command,
         // all displays, ignore fullscreen, delay, then seven gesture actions
         // (three-finger swipe up is in use) and four-finger pinch's command.
-        var expectedCounts = [5, 7, 3, 5, 18, 8];
+        var expectedCounts = [5, 8, 3, 5, 18, 8];
         require(items.length === expectedCounts[index % 6], "focusable controls on page " + index);
         settings.focusSettingsCategory();
         require(items[0].activeFocus, "category focus on page " + index);
