@@ -162,7 +162,7 @@ Open **Settings** from the footer while the overview is open. It is fully keyboa
 - Hot corners on/off, an action for each corner from a list (All windows, App windows, Desktop, Notifications, Apps, Screensaver, Lock screen, Command, or Off; top left opens all windows by default), a command for each Command corner, All displays (off by default), Ignore fullscreen windows (off by default), and activation delay (0–1000 ms of pointer dwell before it fires; 0 is instant)
 - Trackpad gestures: an action from the same list for swipe up, swipe down, pinch, and spread on three and four fingers (four-finger swipe up opens all windows and swipe down the app's windows by default), and a command for each Command gesture
 - Move cursor to the activated window on/off
-- Minimize unselected floating windows (off by default). When you select a tiled window, floating windows on its workspace go to Minimized, with pinned windows and the selected app's dialogs left visible.
+- Minimize unselected floats (off by default). When you select a tiled window, floating windows on its workspace go to Minimized, with pinned windows and the selected app's dialogs left visible.
 - Close button: off (default) or on, a ✕ on the window under the pointer that closes it, in its top right (default) or top left corner
 - Reorder by dragging: on (default) or off. Off returns the cards to the desktop's order
 
