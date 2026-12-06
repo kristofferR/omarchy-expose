@@ -267,6 +267,7 @@ Item {
     readonly property int hotCornerReach: Style.space(48)
     readonly property int hotCornerDepth: Style.space(6)
     readonly property bool moveCursorToWindow: SettingsSchema.read(root.pluginEntry, "moveCursorToWindow")
+    readonly property bool minimizeFloatingOnTiledActivation: SettingsSchema.read(root.pluginEntry, "minimizeFloatingOnTiledActivation")
     readonly property string multiMonitorMode: SettingsSchema.read(root.pluginEntry, "multiMonitorMode")
     readonly property bool showFooter: SettingsSchema.read(root.pluginEntry, "showFooter")
     readonly property bool closeButton: SettingsSchema.read(root.pluginEntry, "closeButton")
@@ -1574,6 +1575,25 @@ Item {
             + " end"
             + " if not shown then hl.dispatch(hl.dsp.window.center({ " + target + " })) end"
             + " end; " + focus;
+        if (root.minimizeFloatingOnTiledActivation) {
+            // Resolve the destination in Hyprland after any restore from the
+            // dock. Move the floats before focusing the selected tile.
+            focus = "local chosen = hl.get_window('address:" + address + "')"
+                + "; if chosen and not chosen.floating and chosen.workspace and chosen.workspace.id >= 1 then"
+                + " local origin = 'omarchy-minimized-from-' .. chosen.workspace.id"
+                + "; for _, other in ipairs(hl.get_workspace_windows(tostring(chosen.workspace.id))) do"
+                + " if other.floating and not other.pinned and other.pid ~= chosen.pid"
+                + " and not (other.class or ''):match('^[Xx]dg%-desktop%-portal') then"
+                + " local window = 'address:' .. other.address"
+                + "; for _, rawTag in ipairs(other.tags or {}) do"
+                + " local tag = rawTag:gsub('%*$', '')"
+                + "; if tag ~= origin and tag:match('^omarchy%-minimized%-from%-%d+$') then"
+                + " hl.dispatch(hl.dsp.window.tag({ tag = '-' .. tag, window = window }))"
+                + " end end"
+                + "; hl.dispatch(hl.dsp.window.tag({ tag = '+' .. origin, window = window }))"
+                + "; hl.dispatch(hl.dsp.window.move({ workspace = 'special:minimized', follow = false, window = window }))"
+                + " end end end; " + focus;
+        }
         // A window minimized to the dock comes back to the workspace in front
         // of the user, on top and without animating in, as the dock restores it.
         var monitor = Hyprland.focusedMonitor;
@@ -2485,6 +2505,7 @@ Item {
             return JSON.stringify(result);
         }
         function moveCursorToWindow(mode: string): string { return root.setSettingFromIpc("moveCursorToWindow", mode); }
+        function minimizeFloatingOnTiledActivation(mode: string): string { return root.setSettingFromIpc("minimizeFloatingOnTiledActivation", mode); }
         function multiMonitorMode(mode: string): string { return root.setSettingFromIpc("multiMonitorMode", mode); }
     }
 

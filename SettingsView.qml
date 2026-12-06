@@ -1509,6 +1509,18 @@ Item {
                         }
 
                         SettingRow {
+                            label: "Minimize floating windows when selecting a tiled window"
+                            description: "Move floating windows on the selected tile's workspace to Minimized, keeping pinned windows and dialogs for the selected app visible."
+
+                            Item { Layout.fillWidth: true }
+
+                            SettingToggle {
+                                checked: settingsView.controller.minimizeFloatingOnTiledActivation
+                                onToggled: function (checked) { settingsView.controller.setSetting("minimizeFloatingOnTiledActivation", checked); }
+                            }
+                        }
+
+                        SettingRow {
                             label: settingsView.tr("settings.closeButton")
                             description: settingsView.tr("settings.closeButton.description")
 

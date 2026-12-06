@@ -41,6 +41,7 @@ ShellRoot {
         property int hotCornerDelay: 0
         readonly property int effectiveHotCornerDelay: hotCornerDelayPreview >= 0 ? hotCornerDelayPreview : hotCornerDelay
         property bool moveCursorToWindow: true
+        property bool minimizeFloatingOnTiledActivation: false
         property bool closeButton: false
         property string closeButtonSide: "right"
         property string multiMonitorMode: "mirrored"
