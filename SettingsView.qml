@@ -11,7 +11,28 @@ Item {
 
     required property var controller
     required property var hostWindow
-    readonly property var categories: ["Appearance", "Windows", "Window labels", "Workspaces", "Hot corners", "Motion"]
+
+    // The plugin's text in the language picked in Omarchy, from i18n/.
+    function tr(key) {
+        return settingsView.controller.strings.t(key);
+    }
+
+    // Copies of schema options with their labels, descriptions, and hints in
+    // the current language. Values stay as they are, and so does the English
+    // text when a catalog has no entry for an option.
+    function translatedOptions(options) {
+        var strings = settingsView.controller.strings;
+        return options.map(function (option) {
+            var copy = Object.assign({}, option);
+            copy.label = strings.t("option." + option.value, option.label);
+            if (option.description !== undefined)
+                copy.description = strings.t("option." + option.value + ".description", option.description);
+            if (option.hint !== undefined)
+                copy.hint = strings.t("option." + option.value + ".hint", option.hint);
+            return copy;
+        });
+    }
+    readonly property var categories: [tr("settings.category.appearance"), tr("settings.category.windows"), tr("settings.category.windowLabels"), tr("settings.category.workspaces"), tr("settings.category.hotCorners"), tr("settings.category.motion")]
     readonly property int navigationColumns: settingsDialog.narrow ? (settingsDialog.width < Style.space(540) ? 2 : 3) : 1
     readonly property int navigationRows: Math.ceil(categories.length / navigationColumns)
     readonly property var slideDirectionOptions: [
@@ -225,7 +246,7 @@ Item {
         Layout.fillWidth: true
         property string value: "mirrored"
         signal chosen(string nextValue)
-        readonly property var options: SettingsSchema.options("multiMonitorMode")
+        readonly property var options: settingsView.translatedOptions(SettingsSchema.options("multiMonitorMode"))
         spacing: 0
         activeFocusOnTab: true
 
@@ -750,7 +771,7 @@ Item {
         foreground: Commons.Color.menu.text
         font.family: Style.font.menuFamily
         font.pixelSize: Style.font.bodySmall
-        placeholderText: "Shell command"
+        placeholderText: settingsView.tr("settings.hotCorners.commandPlaceholder")
         activeFocusOnTab: true
 
         // Follows the stored command except while being edited.
@@ -877,7 +898,7 @@ Item {
         Text {
             anchors.left: parent.left
             anchors.verticalCenter: parent.verticalCenter
-            text: settingToggle.checked ? "On" : "Off"
+            text: settingToggle.checked ? settingsView.tr("settings.on") : settingsView.tr("settings.off")
             textFormat: Text.PlainText
             color: Commons.Color.menu.text
             font.family: Style.font.menuFamily
@@ -1101,7 +1122,7 @@ Item {
                     spacing: Style.spacing.lg
 
                     Text {
-                        text: "Exposé settings"
+                        text: settingsView.tr("settings.title")
                         textFormat: Text.PlainText
                         color: Commons.Color.menu.text
                         font.family: Style.font.menuFamily
@@ -1113,7 +1134,7 @@ Item {
 
                     Text {
                         visible: !settingsDialog.narrow
-                        text: "1–6 section   ↑↓ move   ←→ adjust   Esc close"
+                        text: settingsView.tr("settings.keysHint")
                         textFormat: Text.PlainText
                         color: Commons.Color.menu.text
                         opacity: 0.5
@@ -1189,24 +1210,24 @@ Item {
 
                     SettingsPage {
                         categoryIndex: 0
-                        title: "Backdrop and bottom text"
+                        title: settingsView.tr("settings.section.backdropAndBottomText")
 
                         SettingRow {
-                            label: "Background"
-                            description: "Show the desktop or your current Omarchy wallpaper behind the window cards. Wallpaper covers the original windows. Glide always shows the wallpaper."
+                            label: settingsView.tr("settings.background")
+                            description: settingsView.tr("settings.background.description")
 
                             SettingChoices {
                                 id: backgroundModeChoices
                                 Layout.fillWidth: true
                                 value: settingsView.controller.backgroundMode
-                                options: SettingsSchema.options("backgroundMode")
+                                options: settingsView.translatedOptions(SettingsSchema.options("backgroundMode"))
                                 onChosen: function (value) { settingsView.controller.setSetting("backgroundMode", value); }
                             }
                         }
 
                         SettingRow {
-                            label: "Background blur"
-                            description: "Soften the selected background behind the overview. Set to 0 for no blur."
+                            label: settingsView.tr("settings.backgroundBlur")
+                            description: settingsView.tr("settings.backgroundBlur.description")
 
                             SettingSlider {
                                 id: backgroundBlurSlider
@@ -1224,8 +1245,8 @@ Item {
                         }
 
                         SettingRow {
-                            label: "Background dim"
-                            description: "Darken the selected background behind the overview. Higher values make it darker."
+                            label: settingsView.tr("settings.backgroundDim")
+                            description: settingsView.tr("settings.backgroundDim.description")
 
                             SettingSlider {
                                 id: backgroundDimSlider
@@ -1243,8 +1264,8 @@ Item {
                         }
 
                         SettingRow {
-                            label: "Bottom text"
-                            description: "Show keyboard hints and the Settings link below the grid. Hiding it requires confirmation."
+                            label: settingsView.tr("settings.bottomText")
+                            description: settingsView.tr("settings.bottomText.description")
 
                             Item { Layout.fillWidth: true }
 
@@ -1263,11 +1284,11 @@ Item {
 
                     SettingsPage {
                         categoryIndex: 1
-                        title: "Previews and activation"
+                        title: settingsView.tr("settings.section.previewsAndActivation")
 
                         SettingRow {
-                            label: "Live previews"
-                            description: "Keep previews moving while Exposé is open, so videos play and terminals scroll. Turn off to show stills instead, which use fewer resources and suit slower computers."
+                            label: settingsView.tr("settings.livePreviews")
+                            description: settingsView.tr("settings.livePreviews.description")
 
                             Item { Layout.fillWidth: true }
 
@@ -1279,34 +1300,34 @@ Item {
                         }
 
                         SettingRow {
-                            label: "Selection highlight"
-                            description: "Outline borders the selected, hovered, and current windows alike. Lift raises only the window Enter opens and marks the current window with a dot."
+                            label: settingsView.tr("settings.selectionHighlight")
+                            description: settingsView.tr("settings.selectionHighlight.description")
 
                             SettingChoices {
                                 id: selectionStyleChoices
                                 Layout.fillWidth: true
                                 value: settingsView.controller.selectionStyle
-                                options: SettingsSchema.options("selectionStyle")
+                                options: settingsView.translatedOptions(SettingsSchema.options("selectionStyle"))
                                 onChosen: function (value) { settingsView.controller.setSetting("selectionStyle", value); }
                             }
                         }
 
                         SettingRow {
-                            label: "Quick Look position"
-                            description: "When you press Space, enlarge the preview near its card or at the center of the display."
+                            label: settingsView.tr("settings.quickLookPosition")
+                            description: settingsView.tr("settings.quickLookPosition.description")
 
                             SettingChoices {
                                 id: previewPlacementChoices
                                 Layout.fillWidth: true
                                 value: settingsView.controller.previewPlacement
-                                options: SettingsSchema.options("previewPlacement")
+                                options: settingsView.translatedOptions(SettingsSchema.options("previewPlacement"))
                                 onChosen: function (value) { settingsView.controller.setSetting("previewPlacement", value); }
                             }
                         }
 
                         SettingRow {
-                            label: "Move pointer to window"
-                            description: "Move the pointer to the window you activate from the overview."
+                            label: settingsView.tr("settings.movePointerToWindow")
+                            description: settingsView.tr("settings.movePointerToWindow.description")
 
                             Item { Layout.fillWidth: true }
 
@@ -1318,8 +1339,8 @@ Item {
                         }
 
                         SettingRow {
-                            label: "Close button"
-                            description: "Show a ✕ on the window under the pointer that closes it, like middle-click or Shift+Q."
+                            label: settingsView.tr("settings.closeButton")
+                            description: settingsView.tr("settings.closeButton.description")
 
                             Item { Layout.fillWidth: true }
 
@@ -1331,22 +1352,22 @@ Item {
                         }
 
                         SettingRow {
-                            label: "Close button side"
-                            description: "Put the ✕ in the window's top left or top right corner."
+                            label: settingsView.tr("settings.closeButtonSide")
+                            description: settingsView.tr("settings.closeButtonSide.description")
                             enabled: settingsView.controller.closeButton
 
                             SettingChoices {
                                 id: closeButtonSideChoices
                                 Layout.fillWidth: true
                                 value: settingsView.controller.closeButtonSide
-                                options: SettingsSchema.options("closeButtonSide")
+                                options: settingsView.translatedOptions(SettingsSchema.options("closeButtonSide"))
                                 onChosen: function (value) { settingsView.controller.setSetting("closeButtonSide", value); }
                             }
                         }
 
                         SettingRow {
-                            label: "Reorder by dragging"
-                            description: "Windows are listed as they sit on the desktop. Drag a window onto another to move it to that place; the order is kept until Omarchy Shell restarts. Turn off to go back to the desktop's order."
+                            label: settingsView.tr("settings.reorderByDragging")
+                            description: settingsView.tr("settings.reorderByDragging.description")
 
                             Item { Layout.fillWidth: true }
 
@@ -1360,31 +1381,31 @@ Item {
 
                     SettingsPage {
                         categoryIndex: 2
-                        title: "Titles and workspace names"
+                        title: settingsView.tr("settings.section.titlesAndWorkspaceNames")
 
                         SettingRow {
-                            label: "Window labels"
-                            description: "Choose how the app, title, and workspace label sit around each preview."
+                            label: settingsView.tr("settings.windowLabels")
+                            description: settingsView.tr("settings.windowLabels.description")
 
                             SettingChoices {
                                 id: windowFooterChoices
                                 Layout.fillWidth: true
                                 value: settingsView.controller.windowFooterStyle
                                 spacing: Style.spacing.md
-                                options: SettingsSchema.options("windowFooterStyle")
+                                options: settingsView.translatedOptions(SettingsSchema.options("windowFooterStyle"))
                                 onChosen: function (value) { settingsView.controller.setSetting("windowFooterStyle", value); }
                             }
                         }
 
                         SettingRow {
-                            label: "Workspace names"
-                            description: "Slot only shortens names such as “Monitor:3” to “3”. Other names stay unchanged."
+                            label: settingsView.tr("settings.workspaceNames")
+                            description: settingsView.tr("settings.workspaceNames.description")
 
                             SettingChoices {
                                 id: workspaceLabelStyleChoices
                                 Layout.fillWidth: true
                                 value: settingsView.controller.workspaceLabelStyle
-                                options: SettingsSchema.options("workspaceLabelStyle")
+                                options: settingsView.translatedOptions(SettingsSchema.options("workspaceLabelStyle"))
                                 onChosen: function (value) { settingsView.controller.setSetting("workspaceLabelStyle", value); }
                             }
                         }
@@ -1392,24 +1413,24 @@ Item {
 
                     SettingsPage {
                         categoryIndex: 3
-                        title: "Which windows you see"
+                        title: settingsView.tr("settings.section.whichWindowsYouSee")
 
                         SettingRow {
-                            label: "Open with"
-                            description: "Choose which workspaces are shown when Exposé opens. Press Tab in the overview to switch."
+                            label: settingsView.tr("settings.openWith")
+                            description: settingsView.tr("settings.openWith.description")
 
                             SettingChoices {
                                 id: initialWorkspaceScopeChoices
                                 Layout.fillWidth: true
                                 value: settingsView.controller.initialWorkspaceScope
-                                options: SettingsSchema.options("initialWorkspaceScope")
+                                options: settingsView.translatedOptions(SettingsSchema.options("initialWorkspaceScope"))
                                 onChosen: function (value) { settingsView.controller.setSetting("initialWorkspaceScope", value); }
                             }
                         }
 
                         SettingRow {
-                            label: "Windows to include"
-                            description: "Choose one grid on the opening display, or a grid on every display. With Current, each grid uses its display's active workspace."
+                            label: settingsView.tr("settings.windowsToInclude")
+                            description: settingsView.tr("settings.windowsToInclude.description")
                             stacked: true
 
                             DisplayModeChoices {
@@ -1421,8 +1442,8 @@ Item {
                         }
 
                         SettingRow {
-                            label: "Special workspaces"
-                            description: "Include windows on the scratchpad and other special workspaces."
+                            label: settingsView.tr("settings.specialWorkspaces")
+                            description: settingsView.tr("settings.specialWorkspaces.description")
 
                             Item { Layout.fillWidth: true }
 
@@ -1434,8 +1455,8 @@ Item {
                         }
 
                         SettingRow {
-                            label: "Workspace strip"
-                            description: "Show this display's workspaces above the windows. Click one, or press 1–9 and 0 before typing a filter, to switch to it. + adds an empty workspace to the strip. With several displays, click a display above the strip to see its workspaces instead."
+                            label: settingsView.tr("settings.workspaceStrip")
+                            description: settingsView.tr("settings.workspaceStrip.description")
 
                             Item { Layout.fillWidth: true }
 
@@ -1447,8 +1468,8 @@ Item {
                         }
 
                         SettingRow {
-                            label: "Drag windows to workspaces"
-                            description: "Drop a window on a workspace in the strip, or on +, to move it there. Drop it on a display to move it to that display's active workspace, or hold it there to see all of its workspaces. Exposé stays open; Escape cancels a drag."
+                            label: settingsView.tr("settings.dragWindowsToWorkspaces")
+                            description: settingsView.tr("settings.dragWindowsToWorkspaces.description")
                             enabled: settingsView.controller.workspaceStrip
 
                             Item { Layout.fillWidth: true }
@@ -1461,8 +1482,8 @@ Item {
                         }
 
                         SettingRow {
-                            label: "App icons in the strip"
-                            description: "Show each window's app icon on its preview in the workspace strip."
+                            label: settingsView.tr("settings.appIconsInTheStrip")
+                            description: settingsView.tr("settings.appIconsInTheStrip.description")
                             enabled: settingsView.controller.workspaceStrip
 
                             Item { Layout.fillWidth: true }
@@ -1477,11 +1498,11 @@ Item {
 
                     SettingsPage {
                         categoryIndex: 4
-                        title: "Activate from a corner"
+                        title: settingsView.tr("settings.section.activateFromACorner")
 
                         SettingRow {
-                            label: "Enable hot corners"
-                            description: "Move the pointer into a corner to run its action."
+                            label: settingsView.tr("settings.enableHotCorners")
+                            description: settingsView.tr("settings.enableHotCorners.description")
 
                             Item { Layout.fillWidth: true }
 
@@ -1503,7 +1524,7 @@ Item {
 
                             CornerRow {
                                 Layout.topMargin: Style.spacing.sm
-                                label: "Top left"
+                                label: settingsView.tr("settings.hotCorners.topLeft")
                                 position: "top-left"
 
                                 SettingDropdown {
@@ -1511,7 +1532,7 @@ Item {
                                     Layout.fillWidth: settingsDialog.narrow
                                     Layout.alignment: Qt.AlignLeft | Qt.AlignVCenter
                                     value: settingsView.controller.hotCornerActions["top-left"]
-                                    options: SettingsSchema.cornerActionOptions()
+                                    options: settingsView.translatedOptions(SettingsSchema.cornerActionOptions())
                                     onChosen: function (value) { settingsView.controller.setHotCornerAction("top-left", value); }
                                 }
 
@@ -1524,7 +1545,7 @@ Item {
                             }
 
                             CornerRow {
-                                label: "Top right"
+                                label: settingsView.tr("settings.hotCorners.topRight")
                                 position: "top-right"
 
                                 SettingDropdown {
@@ -1532,7 +1553,7 @@ Item {
                                     Layout.fillWidth: settingsDialog.narrow
                                     Layout.alignment: Qt.AlignLeft | Qt.AlignVCenter
                                     value: settingsView.controller.hotCornerActions["top-right"]
-                                    options: SettingsSchema.cornerActionOptions()
+                                    options: settingsView.translatedOptions(SettingsSchema.cornerActionOptions())
                                     onChosen: function (value) { settingsView.controller.setHotCornerAction("top-right", value); }
                                 }
 
@@ -1545,7 +1566,7 @@ Item {
                             }
 
                             CornerRow {
-                                label: "Bottom left"
+                                label: settingsView.tr("settings.hotCorners.bottomLeft")
                                 position: "bottom-left"
 
                                 SettingDropdown {
@@ -1553,7 +1574,7 @@ Item {
                                     Layout.fillWidth: settingsDialog.narrow
                                     Layout.alignment: Qt.AlignLeft | Qt.AlignVCenter
                                     value: settingsView.controller.hotCornerActions["bottom-left"]
-                                    options: SettingsSchema.cornerActionOptions()
+                                    options: settingsView.translatedOptions(SettingsSchema.cornerActionOptions())
                                     onChosen: function (value) { settingsView.controller.setHotCornerAction("bottom-left", value); }
                                 }
 
@@ -1566,7 +1587,7 @@ Item {
                             }
 
                             CornerRow {
-                                label: "Bottom right"
+                                label: settingsView.tr("settings.hotCorners.bottomRight")
                                 position: "bottom-right"
 
                                 SettingDropdown {
@@ -1574,7 +1595,7 @@ Item {
                                     Layout.fillWidth: settingsDialog.narrow
                                     Layout.alignment: Qt.AlignLeft | Qt.AlignVCenter
                                     value: settingsView.controller.hotCornerActions["bottom-right"]
-                                    options: SettingsSchema.cornerActionOptions()
+                                    options: settingsView.translatedOptions(SettingsSchema.cornerActionOptions())
                                     onChosen: function (value) { settingsView.controller.setHotCornerAction("bottom-right", value); }
                                 }
 
@@ -1590,7 +1611,7 @@ Item {
                                 Layout.fillWidth: true
                                 Layout.topMargin: Style.spacing.xs
                                 visible: settingsView.desktopCornerUsed
-                                text: "Desktop moves windows aside on floating workspaces only. Tiled workspaces stay as they are."
+                                text: settingsView.tr("settings.hotCorners.desktopNote")
                                 textFormat: Text.PlainText
                                 color: Commons.Color.menu.text
                                 opacity: 0.65
@@ -1601,8 +1622,8 @@ Item {
                         }
 
                         SettingRow {
-                            label: "Use on all displays"
-                            description: "When off, each corner works only on the outermost display on its side."
+                            label: settingsView.tr("settings.useOnAllDisplays")
+                            description: settingsView.tr("settings.useOnAllDisplays.description")
                             enabled: settingsView.controller.hotCornerEnabled
 
                             Item { Layout.fillWidth: true }
@@ -1615,8 +1636,8 @@ Item {
                         }
 
                         SettingRow {
-                            label: "Ignore fullscreen windows"
-                            description: "When on, corners do nothing on a display showing a fullscreen window, such as a video or a game. They still close Exposé and Desktop."
+                            label: settingsView.tr("settings.ignoreFullscreenWindows")
+                            description: settingsView.tr("settings.ignoreFullscreenWindows.description")
                             enabled: settingsView.controller.hotCornerEnabled
 
                             Item { Layout.fillWidth: true }
@@ -1629,8 +1650,8 @@ Item {
                         }
 
                         SettingRow {
-                            label: "Activation delay"
-                            description: "How long the pointer must stay in a corner. 0 acts on contact."
+                            label: settingsView.tr("settings.activationDelay")
+                            description: settingsView.tr("settings.activationDelay.description")
                             enabled: settingsView.controller.hotCornerEnabled
 
                             SettingSlider {
@@ -1651,26 +1672,26 @@ Item {
 
                     SettingsPage {
                         categoryIndex: 5
-                        title: "Opening and closing"
+                        title: settingsView.tr("settings.section.openingAndClosing")
 
                         DialogButton {
                             id: motionAnimateButton
                             Layout.alignment: Qt.AlignRight
-                            label: "Preview animation"
+                            label: settingsView.tr("settings.motion.previewAnimation")
                             onClicked: settingsView.controller.previewAnimation()
                         }
 
                         SettingRow {
-                            label: "Animation style"
+                            label: settingsView.tr("settings.animationStyle")
                             description: Style.reduceMotion
-                                ? "Omarchy's animations are off, so the overview appears and disappears at once. Turn them on with omarchy toggle animations."
-                                : "Choose how the overview opens and closes. Each style remembers its own timing."
+                                ? settingsView.tr("settings.animationStyle.descriptionReducedMotion")
+                                : settingsView.tr("settings.animationStyle.description")
 
                             SettingChoices {
                                 id: animationStyleChoices
                                 Layout.fillWidth: true
                                 value: settingsView.controller.animationStyle
-                                options: SettingsSchema.options("animationStyle")
+                                options: settingsView.translatedOptions(SettingsSchema.options("animationStyle"))
                                 onChosen: function (value) {
                                     settingsView.controller.clearAnimationTimingPreview();
                                     settingsView.controller.setSetting("animationStyle", value);
@@ -1679,8 +1700,8 @@ Item {
                         }
 
                         SettingRow {
-                            label: "Same opening and closing"
-                            description: "Use the same duration for both transitions. For Slide, this also links their directions."
+                            label: settingsView.tr("settings.sameOpeningAndClosing")
+                            description: settingsView.tr("settings.sameOpeningAndClosing.description")
 
                             Item { Layout.fillWidth: true }
 
@@ -1695,50 +1716,50 @@ Item {
                         }
 
                         SettingRow {
-                            label: "Slide edge"
-                            description: "The edge the overview slides in from and out to."
+                            label: settingsView.tr("settings.slideEdge")
+                            description: settingsView.tr("settings.slideEdge.description")
                             visible: settingsView.controller.animationStyle === "slide" && !settingsView.controller.animationTimingFor(settingsView.controller.animationStyle).separate
 
                             SettingChoices {
                                 id: slideDirectionChoices
                                 Layout.fillWidth: true
                                 value: String(settingsView.controller.slideDirection["in"])
-                                options: settingsView.slideDirectionOptions
+                                options: settingsView.translatedOptions(settingsView.slideDirectionOptions)
                                 onChosen: function (value) { settingsView.controller.setSlideDirection(value); }
                             }
                         }
 
                         SettingRow {
-                            label: "Slide in from"
-                            description: "The edge the overview enters from when opening."
+                            label: settingsView.tr("settings.slideInFrom")
+                            description: settingsView.tr("settings.slideInFrom.description")
                             visible: settingsView.controller.animationStyle === "slide" && settingsView.controller.animationTimingFor(settingsView.controller.animationStyle).separate
 
                             SettingChoices {
                                 id: slideDirectionInChoices
                                 Layout.fillWidth: true
                                 value: String(settingsView.controller.slideDirection["in"])
-                                options: settingsView.slideDirectionOptions
+                                options: settingsView.translatedOptions(settingsView.slideDirectionOptions)
                                 onChosen: function (value) { settingsView.controller.setSlideDirectionIn(value); }
                             }
                         }
 
                         SettingRow {
-                            label: "Slide out to"
-                            description: "The edge the overview leaves through when closing."
+                            label: settingsView.tr("settings.slideOutTo")
+                            description: settingsView.tr("settings.slideOutTo.description")
                             visible: settingsView.controller.animationStyle === "slide" && settingsView.controller.animationTimingFor(settingsView.controller.animationStyle).separate
 
                             SettingChoices {
                                 id: slideDirectionOutChoices
                                 Layout.fillWidth: true
                                 value: String(settingsView.controller.slideDirection["out"])
-                                options: settingsView.slideDirectionOptions
+                                options: settingsView.translatedOptions(settingsView.slideDirectionOptions)
                                 onChosen: function (value) { settingsView.controller.setSlideDirectionOut(value); }
                             }
                         }
 
                         SettingRow {
-                            label: "Duration"
-                            description: "Time for each transition. Lower values are faster; higher values are slower."
+                            label: settingsView.tr("settings.duration")
+                            description: settingsView.tr("settings.duration.description")
                             visible: !settingsView.controller.animationTimingFor(settingsView.controller.animationStyle).separate
 
                             SettingSlider {
@@ -1764,8 +1785,8 @@ Item {
                         }
 
                         SettingRow {
-                            label: "Opening duration"
-                            description: "Time taken to open the overview. Lower values are faster."
+                            label: settingsView.tr("settings.openingDuration")
+                            description: settingsView.tr("settings.openingDuration.description")
                             visible: settingsView.controller.animationTimingFor(settingsView.controller.animationStyle).separate
 
                             SettingSlider {
@@ -1789,8 +1810,8 @@ Item {
                         }
 
                         SettingRow {
-                            label: "Closing duration"
-                            description: "Time taken to close the overview. Lower values are faster."
+                            label: settingsView.tr("settings.closingDuration")
+                            description: settingsView.tr("settings.closingDuration.description")
                             visible: settingsView.controller.animationTimingFor(settingsView.controller.animationStyle).separate
 
                             SettingSlider {
@@ -1829,7 +1850,7 @@ Item {
                     spacing: Style.spacing.lg
 
                     Text {
-                        text: "Changes save immediately"
+                        text: settingsView.tr("settings.savesImmediately")
                         textFormat: Text.PlainText
                         color: Commons.Color.menu.text
                         opacity: 0.45
@@ -1841,7 +1862,7 @@ Item {
 
                     Text {
                         visible: !settingsDialog.narrow
-                        text: "1–6 category   Tab controls"
+                        text: settingsView.tr("settings.footerKeysHint")
                         textFormat: Text.PlainText
                         color: Commons.Color.menu.text
                         opacity: 0.45
@@ -1907,7 +1928,7 @@ Item {
 
                 Text {
                     Layout.fillWidth: true
-                    text: "Hide bottom text?"
+                    text: settingsView.tr("settings.hideFooter.question")
                     textFormat: Text.PlainText
                     color: Commons.Color.menu.text
                     font.family: Style.font.menuFamily
@@ -1917,7 +1938,7 @@ Item {
 
                 Text {
                     Layout.fillWidth: true
-                    text: "This also hides the Settings link. You can turn it back on while this panel remains open."
+                    text: settingsView.tr("settings.hideFooter.body")
                     textFormat: Text.PlainText
                     wrapMode: Text.WordWrap
                     color: Commons.Color.menu.text
@@ -1933,7 +1954,7 @@ Item {
                         id: recoveryText
                         anchors.fill: parent
                         anchors.margins: Style.space(12)
-                        text: "After closing Settings, restore it by running: omarchy-shell expose showFooter on"
+                        text: settingsView.tr("settings.hideFooter.restore")
                         textFormat: Text.PlainText
                         wrapMode: Text.WordWrap
                         color: Commons.Color.menu.text
@@ -1987,7 +2008,7 @@ Item {
                         Text {
                             id: acknowledgementText
                             Layout.fillWidth: true
-                            text: "I understand that restoring it after closing Settings requires running a command."
+                            text: settingsView.tr("settings.hideFooter.acknowledge")
                             textFormat: Text.PlainText
                             wrapMode: Text.WordWrap
                             color: Commons.Color.menu.text
@@ -2013,13 +2034,13 @@ Item {
 
                     DialogButton {
                         id: footerHideCancelButton
-                        label: "Cancel"
+                        label: settingsView.tr("settings.hideFooter.cancel")
                         onClicked: settingsView.controller.closeFooterHideConfirmation()
                     }
 
                     DialogButton {
                         id: footerHideConfirmButton
-                        label: "Hide bottom text"
+                        label: settingsView.tr("settings.hideFooter.confirm")
                         destructive: true
                         enabled: settingsView.controller.footerHideAcknowledged
                         onClicked: settingsView.controller.confirmFooterHide()

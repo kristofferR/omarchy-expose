@@ -48,6 +48,13 @@ import "WindowModel.js" as WindowModel
 Item {
     id: root
 
+    // The overview's translations; English is used until it is set.
+    property var strings: null
+
+    function tr(key, english) {
+        return root.strings ? root.strings.t(key, english) : english;
+    }
+
     property string phase: "idle"
     property var entries: []
     // Workspaces in view when the desktop was shown; leaving them ends it.
@@ -123,8 +130,8 @@ Item {
             if (!root.tiledNoticeShown) {
                 root.tiledNoticeShown = true;
                 Quickshell.execDetached(["omarchy-notification-send", "--app-name", "Exposé",
-                    "Show Desktop needs a floating workspace",
-                    "Windows are moved aside by minimizing them to the dock, which Omarchy does on floating workspaces."]);
+                    root.tr("showDesktop.needsFloating.title", "Show Desktop needs a floating workspace"),
+                    root.tr("showDesktop.needsFloating.body", "Windows are moved aside by minimizing them to the dock, which Omarchy does on floating workspaces.")]);
             }
             root.reset();
             return;
@@ -168,7 +175,8 @@ Item {
         var stuck = DesktopModel.stillMinimized(root.entries, root.toplevels);
         if (stuck.length)
             Quickshell.execDetached(["omarchy-notification-send", "--app-name", "Exposé",
-                "Some windows stayed minimized", "Bring them back from the dock or from Exposé."]);
+                root.tr("showDesktop.stuck.title", "Some windows stayed minimized"),
+                root.tr("showDesktop.stuck.body", "Bring them back from the dock or from Exposé.")]);
         root.reset();
     }
 

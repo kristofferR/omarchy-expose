@@ -11,6 +11,12 @@ Item {
     id: root
 
     required property string pluginDir
+    // The overview's translations; English is used until it is set.
+    property var strings: null
+
+    function tr(key, english) {
+        return root.strings ? root.strings.t(key, english) : english;
+    }
     // The plugin's settings entry, once read from shell.json.
     property var entry: null
     property bool settingsReady: false
@@ -37,8 +43,8 @@ Item {
             return;
         if (root.updated || root.hasStoredSettings(root.entry))
             Quickshell.execDetached(["omarchy-notification-send", "--app-name", "Exposé",
-                "Exposé now shows your workspaces",
-                "The new workspace strip sits above your windows. Click to turn it off in Exposé settings.",
+                root.tr("updateNotice.title", "Exposé now shows your workspaces"),
+                root.tr("updateNotice.body", "The new workspace strip sits above your windows. Click to turn it off in Exposé settings."),
                 "--exec", "omarchy-shell", "expose", "settings", "open"]);
         Quickshell.execDetached(["sh", "-c", "mkdir -p \"$(dirname \"$1\")\" && : > \"$1\"", "sh", root.markerPath]);
     }

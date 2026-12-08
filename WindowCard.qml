@@ -56,8 +56,8 @@ Ui.BorderSurface {
     readonly property bool integratedFooter: card.controller.windowFooterStyle === "integrated"
     readonly property bool overlayFooter: card.controller.windowFooterStyle === "overlay"
     readonly property bool centeredFooter: card.controller.windowFooterStyle === "centered"
-    readonly property string windowTitle: String(modelData.title || WindowModel.appIdFor(modelData) || "Untitled window")
-    readonly property string applicationName: WindowModel.appIdFor(modelData) || "Application"
+    readonly property string windowTitle: String(modelData.title || WindowModel.appIdFor(modelData) || card.controller.strings.t("window.untitled"))
+    readonly property string applicationName: WindowModel.appIdFor(modelData) || card.controller.strings.t("window.application")
     readonly property string workspaceName: card.controller.workspaceName(modelData)
     readonly property bool minimized: WindowModel.isMinimized(modelData)
     // Off every display, so it has no preview until it comes back on one.
@@ -407,7 +407,7 @@ Ui.BorderSurface {
                     CardText {
                         Layout.fillWidth: true
                         horizontalAlignment: Text.AlignHCenter
-                        text: card.offScreen ? "Off screen" : "Preview unavailable"
+                        text: card.offScreen ? card.controller.strings.t("window.offScreen") : card.controller.strings.t("window.previewUnavailable")
                         elide: Text.ElideRight
                     }
 
@@ -415,7 +415,7 @@ Ui.BorderSurface {
                         Layout.fillWidth: true
                         horizontalAlignment: Text.AlignHCenter
                         visible: card.offScreen
-                        text: "Open it to bring it back"
+                        text: card.controller.strings.t("window.offScreenHint")
                         font.pixelSize: Style.font.caption
                         elide: Text.ElideRight
                     }
@@ -609,7 +609,7 @@ Ui.BorderSurface {
         CardText {
             Layout.alignment: Qt.AlignRight
             visible: !card.minimized
-            text: "Workspace"
+            text: card.controller.strings.t("window.workspace")
             opacity: 0.55
             font.pixelSize: Style.font.caption
         }
@@ -710,7 +710,7 @@ Ui.BorderSurface {
             FooterTitle { Layout.fillWidth: true }
 
             CardText {
-                text: card.minimized ? card.workspaceName : "WS " + card.workspaceName
+                text: card.minimized ? card.workspaceName : card.controller.strings.t("workspace.short").arg(card.workspaceName)
                 color: card.focusedWindow ? card.currentColor : Commons.Color.menu.text
                 opacity: card.focusedWindow ? 1 : 0.68
                 font.pixelSize: Style.font.caption
@@ -739,7 +739,9 @@ Ui.BorderSurface {
             CardText {
                 Layout.alignment: Qt.AlignHCenter
                 Layout.maximumWidth: Math.max(1, card.width - Style.space(32))
-                text: card.applicationName + (card.minimized ? "  ·  " : "  ·  Workspace ") + card.workspaceName
+                text: card.minimized
+                    ? card.applicationName + "  ·  " + card.workspaceName
+                    : card.controller.strings.t("window.appOnWorkspace").arg(card.applicationName).arg(card.workspaceName)
                 color: card.focusedWindow ? card.currentColor : Commons.Color.menu.text
                 opacity: card.focusedWindow ? 1 : 0.62
                 font.pixelSize: Style.font.caption

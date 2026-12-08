@@ -26,6 +26,7 @@ QT_QPA_PLATFORM=offscreen timeout 300s "$qt6_bin/qmltestrunner" -input tests
 ./tests/check-hot-corner-runtime
 ./tests/check-theme-runtime
 ./tests/check-wallpaper-runtime
+./tests/check-translations
 ./tests/check-themed-icons-runtime
 lua tests/check-workspace-gesture.lua
 
@@ -43,7 +44,18 @@ trap 'rm -rf "$lint_dir"' EXIT
 mkdir -p "$lint_dir/qs/Commons"
 ln -s "$shell_dir/Ui" "$lint_dir/qs/Ui"
 sed -E 's/\bproperty QtObject\b/property var/' "$shell_dir/Commons/Color.qml" > "$lint_dir/qs/Commons/Color.qml"
-printf 'module qs.Commons\nsingleton Color 1.0 Color.qml\n' > "$lint_dir/qs/Commons/qmldir"
+# Translations reads catalogs through Commons singletons qmllint cannot load,
+# so it is described by its public API alone.
+cat > "$lint_dir/qs/Commons/Translations.qml" <<'QML'
+import QtQuick
+QtObject {
+    property var directory: ""
+    readonly property string language: ""
+    function t(key: string, fallback: var): string { return ""; }
+    function tn(key: string, count: int, fallback: var): string { return ""; }
+}
+QML
+printf 'module qs.Commons\nsingleton Color 1.0 Color.qml\nTranslations 1.0 Translations.qml\n' > "$lint_dir/qs/Commons/qmldir"
 "$qt6_bin/qmllint" \
   -I "$lint_dir" \
   --max-warnings 0 \
@@ -57,7 +69,7 @@ printf 'module qs.Commons\nsingleton Color 1.0 Color.qml\n' > "$lint_dir/qs/Comm
 
 # One file per call: bash -n checks only its first argument and hands the
 # rest to that script as arguments.
-for script in background-blur-session tests/live/check-ipc tests/check-theme-runtime tests/check-settings-runtime tests/check-hot-corner-runtime tests/check-wallpaper-runtime tests/check-themed-icons-runtime tests/check-blur-lock; do
+for script in background-blur-session tests/live/check-ipc tests/check-theme-runtime tests/check-settings-runtime tests/check-hot-corner-runtime tests/check-wallpaper-runtime tests/check-themed-icons-runtime tests/check-blur-lock tests/check-translations; do
   bash -n "$script"
 done
 timeout 15s ./tests/check-blur-lock

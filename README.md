@@ -12,7 +12,7 @@ macOS-style Exposé for Omarchy: one key or a hot corner shows every open window
 - **Workspace scope.** Press Tab to switch between every window and windows on the current workspace, and pick which of the two the overview opens with. Each display uses its own active workspace in the current-workspace scope. Workspaces are numbered 1-10 on every monitor, as in the bar, and windows minimized to the dock show as **Minimized**; picking one brings it back to the current workspace.
 - **Workspace strip.** Thumbnails of the display's workspaces sit above the windows; turn it off in settings if you prefer. Click one or press 1-9 and 0 to switch, drag a window onto one to move it there, and add an empty one with **+**. With several displays, a row of display tiles above the strip reaches the other displays' workspaces too.
 - **Multi-monitor layouts.** Every display blurs and dims. All displays puts every window in one grid on the opening display; This display limits that grid to its own windows; Each display opens a separate grid of its own windows on every display.
-- **Built for Omarchy.** Runs inside Omarchy Shell, follows the active theme, and adds no packages, services, or daemons.
+- **Built for Omarchy.** Runs inside Omarchy Shell, follows the active theme and language, and adds no packages, services, or daemons.
 - **Hot corners, the macOS way.** Give each screen corner its own action, as in macOS **Desktop & Dock → Hot Corners**: **All windows** (Mission Control), **App windows** (Application Windows: just the focused app's windows, minimized ones included), or **Desktop** (Show Desktop). Uses the outermost display by default, with an option for all displays.
 
 Everything is tunable from the built-in Settings panel and over IPC, and changes apply instantly.
@@ -216,6 +216,12 @@ omarchy-shell expose activate                    # open the selected window
 ```
 
 After hiding the bottom text, you can restore it while Settings remains open. If you close Settings first, run `omarchy-shell expose showFooter on`.
+
+## Translations
+
+Exposé follows the language picked under **Setup → Region → Language**, and switches with it without a restart. It ships in English and Spanish (`es-MX`).
+
+Its text lives in `i18n/`, one flat JSON catalog per Omarchy language code, as listed in `$OMARCHY_PATH/default/i18n/locales.json` (`de.json`, `pt-BR.json`, ...). `en.json` holds every string; to add a language, copy it under the new code and translate the values, keeping each `%1` and `%2`. A string counted by a number, such as `overview.windowCount`, is an object of plural forms (`one`, `few`, `many`, `other`) as the language needs them. A string missing from a catalog shows in English, so a translation can grow a few strings at a time. Option labels are keyed by their value (`option.glide`), and `./tests/check-translations` keeps the catalogs in step with the code.
 
 ## Security and system changes
 

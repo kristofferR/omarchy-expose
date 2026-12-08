@@ -7,9 +7,19 @@ ShellRoot {
     id: test
     property int phase: 0
     WindowBorders { id: windowBorders }
+    // The plugin's catalogs, in the language check-theme-runtime pins.
+    Commons.Translations { id: catalogStrings; directory: Qt.resolvedUrl("i18n") }
+    // Wraps every key in «», so text that does not come from the catalogs
+    // stands out. %1 and %2 stay, for the arguments the views fill in.
+    QtObject {
+        id: markedStrings
+        function t(key, fallback) { return "«" + key + " %1 %2»"; }
+        function tn(key, count, fallback) { return "«" + key + " %1»"; }
+    }
     QtObject {
         id: controller
         readonly property alias windowBorders: windowBorders
+        property var strings: catalogStrings
         property int settingsCategoryIndex: 0
         property bool settingsOpen: true
         property bool footerHideConfirmationOpen: false
@@ -278,9 +288,53 @@ ShellRoot {
         require(card.glideRect === null && card.glideChrome === 1 && card.opacity === 1, "a landed card is left as it was");
         controller.glideMotion = false;
     }
+    // Visible text of item and its children that did not come from the
+    // catalogs: anything without «» other than numbers, units, and symbols,
+    // and other than the window's own title and app, which are data.
+    function untranslatedText(item, found) {
+        if (!item.visible)
+            return found;
+        var texts = [];
+        if ("textFormat" in item && typeof item.text === "string")
+            texts.push(item.text);
+        if (typeof item.placeholderText === "string")
+            texts.push(item.placeholderText);
+        for (var t = 0; t < texts.length; t++) {
+            var text = texts[t].trim();
+            if (text && text.indexOf("«") === -1 && !/^[\d\s.,%+–·✓▾✕⌕←↑↓→-]*(px|ms)?$/.test(text)
+                    && ["Window preview", "example", "omarchy-launch-browser"].indexOf(text) === -1)
+                found.push(text);
+        }
+        for (var i = 0; i < item.children.length; i++)
+            untranslatedText(item.children[i], found);
+        return found;
+    }
+    // Every view reads its text from the catalogs, and the pinned language's
+    // catalog is the one loaded.
+    function checkTranslations() {
+        var language = Quickshell.env("EXPOSE_TEST_LANGUAGE");
+        require(catalogStrings.language === language, "the check runs in " + language);
+        require(catalogStrings.t("settings.title") !== "settings.title", "the " + language + " catalog loads");
+        controller.strings = markedStrings;
+        window.width = 1240;
+        window.height = 1040;
+        settings.visible = true;
+        card.visible = true;
+        for (var index = 0; index < 6; index++) {
+            controller.settingsCategoryIndex = index;
+            var found = untranslatedText(settings, []).concat(untranslatedText(card, []));
+            require(found.length === 0, "text outside the catalogs on settings page " + index + ": " + JSON.stringify(found));
+        }
+        controller.footerHideConfirmationOpen = true;
+        var dialog = untranslatedText(settings, []);
+        require(dialog.length === 0, "text outside the catalogs in the hide footer dialog: " + JSON.stringify(dialog));
+        controller.footerHideConfirmationOpen = false;
+        controller.strings = catalogStrings;
+    }
     function finish() {
         checkGlideCard();
-        console.log("PASS: real shell theme tokens, views, compositor window borders, gradients, per-side widths, alpha, zero borders, live reload, settings layout and focus navigation, workspace strip drops");
+        checkTranslations();
+        console.log("PASS: real shell theme tokens, views, compositor window borders, gradients, per-side widths, alpha, zero borders, live reload, settings layout and focus navigation, workspace strip drops, translations");
         Qt.quit();
     }
     function require(condition, message) {

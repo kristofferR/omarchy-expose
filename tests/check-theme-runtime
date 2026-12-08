@@ -7,6 +7,7 @@ trap 'rm -rf "$test_dir"' EXIT
 ln -s /usr/share/omarchy/shell/Commons "$test_dir/Commons"
 ln -s /usr/share/omarchy/shell/Ui "$test_dir/Ui"
 cp WindowCard.qml WindowCapture.qml WorkspaceStrip.qml BackdropShadow.qml WindowBorders.qml SettingsView.qml ThemedControl.qml ThemeDivider.qml WindowModel.js WorkspaceModel.js ScreenLayout.js SettingsSchema.js GlideMotion.js GridLayout.js "$test_dir/"
+cp -r i18n "$test_dir/"
 cp tests/theme/shell.qml "$test_dir/shell.qml"
 
 output_dir=${1:-}
@@ -14,13 +15,25 @@ if [[ -n $output_dir ]]; then
   mkdir -p "$output_dir"
   output_dir=$(realpath "$output_dir")
 fi
-QT_QPA_PLATFORM=offscreen EXPOSE_THEME_OUTPUT_DIR="$output_dir" \
-  timeout 15s quickshell --no-color -p "$test_dir/shell.qml" > "$test_dir/output" 2>&1 || {
-    cat "$test_dir/output"
+
+# Once in English and once in every other shipped language, pinned through
+# Omarchy's OMARCHY_LANGUAGE_FILE whatever language the machine uses, so the
+# layout and focus checks also see the longer translated labels.
+for catalog in i18n/*.json; do
+  language=$(basename "$catalog" .json)
+  printf '%s\n' "$language" > "$test_dir/language"
+  language_output=${output_dir:+$output_dir/$language}
+  [[ -n $language_output ]] && mkdir -p "$language_output"
+  QT_QPA_PLATFORM=offscreen EXPOSE_THEME_OUTPUT_DIR="$language_output" EXPOSE_TEST_LANGUAGE="$language" \
+    OMARCHY_LANGUAGE_FILE="$test_dir/language" \
+    timeout 15s quickshell --no-color -p "$test_dir/shell.qml" > "$test_dir/output" 2>&1 || {
+      cat "$test_dir/output"
+      exit 1
+    }
+  cat "$test_dir/output"
+  rg -q 'PASS: real shell theme tokens' "$test_dir/output"
+  if rg -q 'FAIL:|TypeError|ReferenceError|Unable to assign|Binding loop|Failed to load configuration' "$test_dir/output"; then
+    echo "theme runtime check failed in $language" >&2
     exit 1
-  }
-cat "$test_dir/output"
-rg -q 'PASS: real shell theme tokens' "$test_dir/output"
-if rg -q 'FAIL:|TypeError|ReferenceError|Unable to assign|Binding loop|Failed to load configuration' "$test_dir/output"; then
-  exit 1
-fi
+  fi
+done

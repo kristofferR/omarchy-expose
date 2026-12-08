@@ -1,0 +1,113 @@
+#!/bin/bash
+# Checks the i18n catalogs against each other and against the code:
+#   - every catalog is named for an Omarchy language and is a flat JSON object
+#     of strings, or of plural forms with at least "other";
+#   - every key the code asks for is in en.json, and every key in en.json is
+#     asked for, so neither side goes stale;
+#   - every option in SettingsSchema.js and SettingsView.qml has its label (and
+#     description or hint) in en.json, with the same English text;
+#   - a translation has only keys en.json has, with the same %1, %2... as the
+#     English, in every plural form.
+# Keys a translation leaves out fall back to English at runtime; they are
+# listed, not failed, so a language can be added a few strings at a time.
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+
+command -v jq >/dev/null || { echo "check-translations: jq is required" >&2; exit 1; }
+command -v rg >/dev/null || { echo "check-translations: rg is required" >&2; exit 1; }
+
+failures=0
+fail() {
+  echo "FAIL: $*" >&2
+  failures=$((failures + 1))
+}
+
+english=i18n/en.json
+[[ -f $english ]] || { echo "FAIL: $english is missing" >&2; exit 1; }
+
+registry=${OMARCHY_PATH:-/usr/share/omarchy}/default/i18n/locales.json
+for catalog in i18n/*.json; do
+  language=$(basename "$catalog" .json)
+  if [[ -f $registry ]] && ! jq -e --arg code "$language" 'has($code)' "$registry" >/dev/null; then
+    fail "$catalog is not named for an Omarchy language code (see $registry)"
+  fi
+  if ! jq -e '
+      type == "object" and all(.[];
+        type == "string"
+        or (type == "object" and has("other") and all(.[]; type == "string")))' "$catalog" >/dev/null 2>&1; then
+    fail "$catalog must be a JSON object of strings or plural objects with \"other\""
+  fi
+done
+(( failures == 0 )) || exit 1
+
+# Keys asked for in the code: strings.t("..."), strings.tn("..."), tr("...").
+# A key ending in "." is a prefix the code completes, as "option." + value.
+used=$(rg --no-filename -o -r '$1' '\b(?:t|tn|tr)\("([a-zA-Z][a-zA-Z0-9.]*)"' --glob '*.qml' --glob '!tests/**' . | rg -v '\.$' | sort -u)
+# Option keys, from the English option labels in the code, as label|description|value
+# (a tab would let read merge an empty description into the next field).
+options=$(rg --no-filename -o -r '$1|$2|$3' \
+  '\{ label: "([^"]+)",(?: description: "([^"]+)",)? value: "([^"]+)"' SettingsSchema.js SettingsView.qml | sort -u)
+hints=$(rg --no-filename -o -r '$1|$2' 'value: "([^"]+)", group: "[^"]+", hint: "([^"]+)"' SettingsSchema.js | sort -u)
+
+expected=$(
+  printf '%s\n' "$used"
+  while IFS='|' read -r label description value; do
+    [[ -n $value ]] || continue
+    echo "option.$value"
+    [[ -n $description ]] && echo "option.$value.description"
+  done <<<"$options"
+  while IFS='|' read -r value hint; do
+    [[ -n $value ]] && echo "option.$value.hint"
+  done <<<"$hints"
+)
+expected=$(printf '%s\n' "$expected" | sed '/^$/d' | sort -u)
+defined=$(jq -r 'keys[]' "$english" | sort -u)
+
+while IFS= read -r key; do
+  [[ -n $key ]] && fail "the code asks for \"$key\", which $english does not have"
+done < <(comm -23 <(printf '%s\n' "$expected") <(printf '%s\n' "$defined"))
+while IFS= read -r key; do
+  [[ -n $key ]] && fail "$english has \"$key\", which nothing asks for"
+done < <(comm -13 <(printf '%s\n' "$expected") <(printf '%s\n' "$defined"))
+
+english_text() { jq -r --arg key "$1" '.[$key] // empty' "$english"; }
+while IFS='|' read -r label description value; do
+  [[ -n $value ]] || continue
+  [[ $(english_text "option.$value") == "$label" ]] ||
+    fail "option.$value in $english is not the code's label \"$label\""
+  if [[ -n $description && $(english_text "option.$value.description") != "$description" ]]; then
+    fail "option.$value.description in $english is not the code's \"$description\""
+  fi
+done <<<"$options"
+while IFS='|' read -r value hint; do
+  [[ -n $value && $(english_text "option.$value.hint") != "$hint" ]] &&
+    fail "option.$value.hint in $english is not the code's \"$hint\""
+done <<<"$hints"
+
+# The placeholders of one catalog's entries, as "key<TAB>%1,%2" per string
+# (each plural form compared with the English "other").
+placeholders() {
+  jq -r 'to_entries[] | .key as $key
+    | (if (.value | type) == "string" then [.value] else [.value[]] end)[]
+    | [$key, ([scan("%[0-9]+")] | unique | join(","))] | @tsv' "$1"
+}
+english_placeholders=$(jq -r 'to_entries[] | .key as $key
+  | (if (.value | type) == "string" then .value else .value.other end)
+  | [$key, ([scan("%[0-9]+")] | unique | join(","))] | @tsv' "$english")
+
+for catalog in i18n/*.json; do
+  [[ $catalog == "$english" ]] && continue
+  while IFS= read -r key; do
+    [[ -n $key ]] && fail "$catalog has \"$key\", which $english does not have"
+  done < <(comm -13 <(printf '%s\n' "$defined") <(jq -r 'keys[]' "$catalog" | sort -u))
+  while IFS=$'\t' read -r key marks; do
+    wanted=$(awk -F'\t' -v key="$key" '$1 == key { print $2; exit }' <<<"$english_placeholders")
+    [[ $marks == "$wanted" ]] ||
+      fail "\"$key\" in $catalog uses placeholders [$marks]; English uses [$wanted]"
+  done < <(placeholders "$catalog")
+  missing=$(comm -23 <(printf '%s\n' "$defined") <(jq -r 'keys[]' "$catalog" | sort -u) | wc -l)
+  (( missing == 0 )) || echo "check-translations: $catalog leaves $missing strings in English"
+done
+
+(( failures == 0 )) || { echo "check-translations: $failures problem(s)" >&2; exit 1; }
+echo "check-translations: all checks passed ($(wc -l <<<"$defined") strings, $(ls i18n/*.json | wc -l) catalogs)"
