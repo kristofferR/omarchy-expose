@@ -880,9 +880,25 @@ Item {
         id: settingToggle
         property bool checked: false
         signal toggled(bool checked)
-        implicitWidth: Style.space(72)
+        // Wide enough for the longer state label, so a translation never runs
+        // under the switch and the switch does not move when it is toggled.
+        implicitWidth: Math.max(Style.space(72), Math.max(onLabelMetrics.advanceWidth, offLabelMetrics.advanceWidth) + Style.space(8) + toggleTrack.width)
         implicitHeight: Style.spacing.controlHeight
         activeFocusOnTab: true
+
+        TextMetrics {
+            id: onLabelMetrics
+            text: settingsView.tr("settings.on")
+            font.family: Style.font.menuFamily
+            font.pixelSize: Style.font.caption
+        }
+
+        TextMetrics {
+            id: offLabelMetrics
+            text: settingsView.tr("settings.off")
+            font.family: Style.font.menuFamily
+            font.pixelSize: Style.font.caption
+        }
 
         Keys.onPressed: function (event) {
             if (settingsView.controller.handleSettingsNavigation(event))

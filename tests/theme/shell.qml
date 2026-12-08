@@ -184,7 +184,25 @@ ShellRoot {
         samples.visible = false;
         card.visible = false;
     }
+    TextMetrics { id: labelProbe }
+    // A toggle's state label ends before its switch, in either state.
+    function checkToggleLabels(item, index) {
+        if (!item.visible)
+            return;
+        if (typeof item.toggled === "function" && typeof item.checked === "boolean") {
+            var label = item.children[0], track = item.children[1];
+            labelProbe.font = label.font;
+            var states = [controller.strings.t("settings.on"), controller.strings.t("settings.off")];
+            for (var s = 0; s < states.length; s++) {
+                labelProbe.text = states[s];
+                require(label.x + labelProbe.advanceWidth <= track.x, "toggle label \"" + states[s] + "\" clears its switch on page " + index);
+            }
+        }
+        for (var i = 0; i < item.children.length; i++)
+            checkToggleLabels(item.children[i], index);
+    }
     function checkSettingsPage(index) {
+        checkToggleLabels(settings, index);
         var items = settings.settingsFocusItems();
         // Page 3 skips the drag toggle, which is disabled while the strip is off.
         // Page 4: category, enable, four corner actions, top right's command,
