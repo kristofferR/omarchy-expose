@@ -1,0 +1,66 @@
+#!/bin/bash
+# Exercise Overview.qml's own gesture lifecycle, its functions, animation and
+# timers as they are, with the windows and the compositor around it stubbed.
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+test_dir=$(mktemp -d)
+trap 'rm -rf "$test_dir"' EXIT
+
+functions=(
+  runGesture beginGestureTrack updateGestureTrack applyGestureTrack endGestureTrack releaseGestureTrack
+  open openOverview showOverview switchOverviewMode runCornerAction payloadOptions appKeysFor showsOverviewMode
+  prepareOpenSurface animateMotionTo completeMotion stopGlideGate
+  dismiss startDismiss beginExitMotion releaseBlurredSurface finishDismiss
+)
+objects=(gestureTrackTimeout overviewMotionAnimation glideGate)
+
+# Both are found by the four-space indent of the root item's members.
+extract_function() {
+  sed -n "/^    function $1(/,/^    }\$/p" Overview.qml
+}
+extract_object() {
+  awk -v id="        id: $1" '
+    /^    [A-Z][A-Za-z]* \{$/ { block = ""; inside = 1; found = 0 }
+    inside { block = block $0 "\n"; if ($0 == id) found = 1 }
+    inside && /^    }$/ { if (found) printf "%s", block; inside = 0 }
+  ' Overview.qml
+}
+
+for name in "${functions[@]}" "${objects[@]}"; do
+  if [[ " ${objects[*]} " == *" $name "* ]]; then
+    part=$(extract_object "$name")
+  else
+    part=$(extract_function "$name")
+  fi
+  if [[ -z $part ]]; then
+    echo "gesture runtime check: could not extract $name from Overview.qml" >&2
+    exit 1
+  fi
+  printf '%s\n\n' "$part" >> "$test_dir/lifecycle.qml"
+done
+
+while IFS= read -r line; do
+  if [[ $line == '// GESTURE LIFECYCLE' ]]; then
+    cat "$test_dir/lifecycle.qml"
+  else
+    printf '%s\n' "$line"
+  fi
+done < tests/runtime/gestures.qml > "$test_dir/tst_gesture_lifecycle.qml"
+rm "$test_dir/lifecycle.qml"
+cp ./*.js "$test_dir/"
+
+# The host and compositor singletons the lifecycle reads.
+printf 'pragma Singleton\nimport QtQuick\nQtObject { property bool reduceMotion: false }\n' > "$test_dir/Style.qml"
+printf 'pragma Singleton\nimport QtQuick\nQtObject { property var activeToplevel: null }\n' > "$test_dir/Hyprland.qml"
+printf 'pragma Singleton\nimport QtQuick\nQtObject { property var screens: []; function execDetached(argv) {} }\n' > "$test_dir/Quickshell.qml"
+printf 'singleton Style 1.0 Style.qml\nsingleton Hyprland 1.0 Hyprland.qml\nsingleton Quickshell 1.0 Quickshell.qml\n' > "$test_dir/qmldir"
+
+status=0
+QT_QPA_PLATFORM=offscreen timeout 30s /usr/lib/qt6/bin/qmltestrunner -input "$test_dir/tst_gesture_lifecycle.qml" > "$test_dir/output" 2>&1 || status=$?
+cat "$test_dir/output"
+# A name the stubs lack only warns, and would leave the rest of a function unrun.
+if rg -q 'ReferenceError|TypeError' "$test_dir/output"; then
+  echo "gesture runtime check: the lifecycle uses something tests/runtime/gestures.qml does not stub" >&2
+  exit 1
+fi
+exit "$status"

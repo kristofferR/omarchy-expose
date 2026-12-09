@@ -1,0 +1,295 @@
+import QtQuick
+import QtTest
+import "."
+import "Gestures.js" as Gestures
+import "HotCorners.js" as HotCorners
+import "WindowModel.js" as WindowModel
+
+Item {
+    id: root
+    width: 200
+    height: 200
+
+    // Settings.
+    property var gestureActions: ({ "3-up": "all-windows", "3-down": "all-windows", "4-up": "app-windows" })
+    property var gestureCommands: ({})
+    property bool gestureFollowsFingers: true
+    property string animationStyle: "fade"
+    property var slideDirection: ({ "in": "left", "out": "down" })
+    property string initialWorkspaceScope: "all"
+    property int desktopBackgroundBlur: 0
+
+    // State the lifecycle reads and writes.
+    property var gestureTrack: null
+    property bool opened: false
+    property bool openingPending: false
+    property bool surfaceMounted: false
+    property bool settingsOpen: false
+    property real motionProgress: 0
+    property real motionTarget: 0
+    property int motionEpoch: 0
+    readonly property bool motionSettled: root.motionProgress >= 0.999
+    property string slideMotionDirection: ""
+    readonly property bool glideStyle: root.animationStyle === "glide"
+    readonly property bool glideMotion: root.glideStyle && !root.glideFading
+    property bool glideFading: false
+    property bool glideGateActive: false
+    property int glideCapturesWaiting: 0
+    property var glideLandingTop: null
+    property var glideLandingWorkspaces: ({})
+    property var pendingActivation: null
+    property var pendingWorkspace: null
+    property int activationRestoreWorkspaceId: -1
+    property bool awaitingFloatingActivation: false
+    property var closingWorkspaces: null
+    property var draggedToplevel: null
+    property var reorderTarget: null
+    property var animationReplay: null
+    property var addedWorkspaces: []
+    property bool backgroundBlurPrimed: false
+    property bool backgroundBlurFailed: false
+    property int backgroundBlurReleasePhase: 0
+    property string filterText: ""
+    property bool desktopAfterDismiss: false
+    property bool dismissNotifyShell: false
+    property var appKeys: []
+    property string workspaceScope: "all"
+    property bool overviewScreenPinned: false
+    property string overviewScreenName: ""
+    property string keyboardScreenName: ""
+    property string focusedMonitorName: ""
+    property var originToplevel: null
+    property var selectedToplevel: null
+    property var hoveredToplevel: null
+    property int modelRevision: 0
+    property var allToplevels: []
+    property var shell: null
+    property string pluginId: "expose.window-overview"
+
+    // What surrounds it.
+    QtObject { id: compositorBorders; function refresh() {} }
+    QtObject { id: backgroundBlurSession; property bool running: false; function write(text) {} }
+    QtObject { id: showDesktop; function show() {} }
+    Timer { id: backgroundBlurUpdate }
+    Timer { id: animationReplayPause }
+    Timer { id: floatingActivationTimeout }
+    function glideAnythingLands() { return true; }
+    function animationInDurationFor(style) { return 100; }
+    function animationOutDurationFor(style) { return 100; }
+    function refreshHyprlandState() {}
+    function resetSessionToplevels() {}
+    function clearPreview() {}
+    function closeSettings() {}
+    function openSettings(category) {}
+    function focusKeyboardSurface() {}
+    function keyboardSurface() { return null; }
+    function workspaceForScreen(name) { return null; }
+    function clearOverviewScreen() {}
+    function scheduleBackgroundBlurUpdate() {}
+    function scheduleHotCornerRearm() {}
+    function dispatchPendingActivation() {}
+    function toggleDesktop() {}
+
+// GESTURE LIFECYCLE
+
+    TestCase {
+        name: "GestureLifecycle"
+        when: windowShown
+
+        function init() {
+            root.gestureFollowsFingers = true;
+            root.animationStyle = "fade";
+            root.desktopBackgroundBlur = 0;
+            compare(root.gestureTrack, null);
+            compare(root.surfaceMounted, false);
+        }
+
+        function cleanup() {
+            root.backgroundBlurPrimed = true;
+            backgroundBlurSession.running = false;
+            root.desktopBackgroundBlur = 0;
+            root.dismiss();
+            verifyClosed();
+        }
+
+        // Far enough apart that no movement counts as a flick.
+        function rest() { wait(120); }
+
+        function openSettled() {
+            root.openOverview("all-windows");
+            verifyOpen();
+        }
+
+        function verifyOpen() {
+            tryCompare(root, "motionProgress", 1, 1000);
+            compare(root.opened, true);
+            compare(root.surfaceMounted, true);
+            compare(root.motionTarget, 1);
+            compare(root.gestureTrack, null);
+            compare(gestureTrackTimeout.running, false);
+        }
+
+        function verifyClosed() {
+            tryCompare(root, "surfaceMounted", false, 1000);
+            compare(root.opened, false);
+            compare(root.openingPending, false);
+            compare(root.motionProgress, 0);
+            compare(root.gestureTrack, null);
+            compare(gestureTrackTimeout.running, false);
+        }
+
+        function test_openingFollowsTheFingersBothWays() {
+            root.runGesture("3-up");
+            tryCompare(root, "opened", true);
+            root.updateGestureTrack("3-up", 120);
+            fuzzyCompare(root.motionProgress, 0.4, 0.001);
+            root.updateGestureTrack("3-up", 60);
+            fuzzyCompare(root.motionProgress, 0.2, 0.001);
+            rest();
+            // Resting fingers hold it there.
+            fuzzyCompare(root.motionProgress, 0.2, 0.001);
+            root.updateGestureTrack("3-up", 210);
+            rest();
+            root.endGestureTrack("3-up", false);
+            verifyOpen();
+        }
+
+        function test_shortOpeningGoesBack() {
+            root.runGesture("3-up");
+            tryCompare(root, "opened", true);
+            root.updateGestureTrack("3-up", 90);
+            rest();
+            root.endGestureTrack("3-up", false);
+            compare(root.opened, false);
+            verifyClosed();
+        }
+
+        // The surface mounts at once but opens in a later callback.
+        function test_liftBeforeTheSurfaceOpens_data() {
+            return [
+                { tag: "far enough", distance: 240, opens: true },
+                { tag: "too short", distance: 60, opens: false }
+            ];
+        }
+
+        function test_liftBeforeTheSurfaceOpens(data) {
+            root.runGesture("3-up");
+            root.updateGestureTrack("3-up", data.distance);
+            compare(root.opened, false);
+            compare(root.motionProgress, 0);
+            root.endGestureTrack("3-up", false);
+            if (data.opens)
+                verifyOpen();
+            else
+                verifyClosed();
+            // Nothing left over from the opening brings it back or away.
+            wait(150);
+            compare(root.opened, data.opens);
+        }
+
+        // With desktop blur, the surface also waits for the blur helper.
+        function test_liftBeforeTheBlurIsReady_data() {
+            return test_liftBeforeTheSurfaceOpens_data();
+        }
+
+        function test_liftBeforeTheBlurIsReady(data) {
+            root.desktopBackgroundBlur = 8;
+            root.runGesture("3-up");
+            root.updateGestureTrack("3-up", data.distance);
+            rest();
+            compare(root.surfaceMounted, false);
+            root.endGestureTrack("3-up", false);
+            compare(root.openingPending, data.opens);
+            root.backgroundBlurPrimed = true;
+            root.prepareOpenSurface();
+            if (data.opens) {
+                verifyOpen();
+            } else {
+                wait(150);
+                verifyClosed();
+            }
+            // The fixture has no helper to restore the blur on closing.
+            backgroundBlurSession.running = false;
+        }
+
+        function test_glideWaitsForCapturesThenCatchesUp() {
+            root.animationStyle = "glide";
+            root.glideCapturesWaiting = 1;
+            root.runGesture("3-up");
+            tryCompare(root, "glideGateActive", true);
+            root.updateGestureTrack("3-up", 150);
+            compare(root.motionProgress, 0);
+            root.glideCapturesWaiting = 0;
+            tryCompare(root, "glideGateActive", false);
+            fuzzyCompare(root.motionProgress, 0.5, 0.001);
+            root.updateGestureTrack("3-up", 240);
+            rest();
+            root.endGestureTrack("3-up", false);
+            verifyOpen();
+        }
+
+        function test_closingFollowsTheFingersAndDismisses() {
+            openSettled();
+            root.runGesture("3-down");
+            root.updateGestureTrack("3-down", 210);
+            fuzzyCompare(root.motionProgress, 0.3, 0.001);
+            compare(root.opened, true);
+            rest();
+            root.endGestureTrack("3-down", false);
+            compare(root.opened, false);
+            verifyClosed();
+        }
+
+        // Cancelled however far it got, a closing gesture leaves it open.
+        function test_cancelledClosingReopens() {
+            openSettled();
+            root.runGesture("3-down");
+            root.updateGestureTrack("3-down", 270);
+            fuzzyCompare(root.motionProgress, 0.1, 0.001);
+            root.endGestureTrack("3-down", true);
+            compare(root.opened, true);
+            verifyOpen();
+        }
+
+        // Lifting the fingers after something else took over changes nothing.
+        function test_takeoverOutlivesALateLift_data() {
+            return [
+                { tag: "open", mode: "all-windows" },
+                { tag: "another mode", mode: "app-windows", apps: "firefox" }
+            ];
+        }
+
+        function test_takeoverOutlivesALateLift(data) {
+            openSettled();
+            root.runGesture("3-down");
+            root.updateGestureTrack("3-down", 240);
+            root.openOverview(data.mode, data.apps);
+            compare(root.gestureTrack, null);
+            root.updateGestureTrack("3-down", 270);
+            root.endGestureTrack("3-down", false);
+            compare(root.opened, true);
+            verifyOpen();
+        }
+
+        function test_dismissalOutlivesALateLift() {
+            root.runGesture("3-up");
+            tryCompare(root, "opened", true);
+            root.updateGestureTrack("3-up", 200);
+            root.dismiss();
+            root.updateGestureTrack("3-up", 290);
+            root.endGestureTrack("3-up", false);
+            compare(root.opened, false);
+            verifyClosed();
+        }
+
+        function test_settingOffPlaysTheWholeAnimation() {
+            root.gestureFollowsFingers = false;
+            root.runGesture("3-up");
+            compare(root.gestureTrack, null);
+            verifyOpen();
+            root.runGesture("3-down");
+            compare(root.opened, false);
+            verifyClosed();
+        }
+    }
+}
