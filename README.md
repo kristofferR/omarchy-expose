@@ -9,7 +9,7 @@ macOS-style Exposé for Omarchy: one key or a hot corner shows every open window
 - **Live previews.** Cards are real screencopy views, so videos keep playing and terminals keep scrolling. Behind the grid, the Omarchy desktop stays live too in every style but Glide, which rests on the wallpaper. On a slower computer, turn them off to show a still of each window instead, which uses fewer resources.
 - **Quick Look.** Space enlarges any preview and restores it again. Shift+Space does it in slow motion, like the classic macOS Easter egg.
 - **Search.** Just start typing to filter windows by title or application.
-- **Workspace scope.** Press Tab to switch between every window and windows on the current workspace, and pick which of the two the overview opens with. Each display uses its own active workspace in the current-workspace scope. Workspaces are numbered 1-10 on every monitor, as in the bar, and windows minimized to the dock show as **Minimized**; picking one brings it back to the current workspace.
+- **Workspace scope.** Press Tab to switch between every window and windows on the current workspace, and pick which of the two the overview opens with. Each display uses its own active workspace in the current-workspace scope. Workspaces are numbered 1-10 on every monitor, as in the bar, and windows minimized to the dock show as **Minimized**, in the current-workspace scope too when minimized from that workspace; picking one brings it back to the current workspace.
 - **Workspace strip.** Thumbnails of the display's workspaces sit above the windows; turn it off in settings if you prefer. Click one or press 1-9 and 0 to switch, drag a window onto one to move it there, and add an empty one with **+**. With several displays, a row of display tiles above the strip reaches the other displays' workspaces too.
 - **Multi-monitor layouts.** Every display blurs and dims. All displays puts every window in one grid on the opening display; This display limits that grid to its own windows; Each display opens a separate grid of its own windows on every display.
 - **Built for Omarchy.** Runs inside Omarchy Shell, follows the active theme and language, and adds no packages, services, or daemons.
@@ -44,6 +44,8 @@ o.bind("SUPER + E", "Exposé", hl.dsp.event("expose.window-overview:toggle"))
 o.bind("SUPER + CTRL + UP", "Exposé: all windows", "omarchy-shell expose toggle")
 o.bind("SUPER + CTRL + DOWN", "Exposé: app windows", "omarchy-shell expose toggleApplication")
 o.bind("SUPER + F11", "Show desktop", "omarchy-shell expose toggleDesktop")
+-- One app's windows, focused or not; separate several app ids with commas
+o.bind("SUPER + CTRL + G", "Exposé: Files windows", "omarchy-shell expose toggleApp org.gnome.Nautilus")
 ```
 
 Any unused chord works. Avoid modifier-only bindings such as standalone Super; Hyprland cannot reliably distinguish them from the start of normal Super shortcuts.
@@ -120,6 +122,7 @@ They behave like their macOS counterparts:
 
 - A corner, or its key, opens its mode and closes it again. With Exposé open in the other mode, it switches in place: App windows to All windows and back.
 - App windows matches windows by app id, never by title, so a window titled after another app does not join its group. With no window to take an app from, it shows all windows.
+- For a chosen app's windows instead of the focused app's, give a Command corner `omarchy-shell expose openApp org.gnome.Nautilus`, with several app ids separated by commas. `hyprctl clients` lists each window's app id as its class.
 - Desktop is a temporary peek. Triggering it again brings the windows back, and so does anything that needs a window: opening or focusing one, picking one in Exposé or the dock, or switching workspace. Windows return to their own workspace in their own place. Triggering Desktop with Exposé open closes Exposé and shows the desktop.
 - Desktop minimizes windows with Omarchy's own command, so it works on floating workspaces, where the dock brings windows back. On a tiled workspace it leaves the layout alone and says so once. Pinned, fullscreen, and grouped windows stay put, and a window you minimized yourself is never brought back by it. If Omarchy Shell restarts during a peek, the windows come back.
 - Notifications, Apps, Screensaver, Lock screen, and Command close Exposé first if it is open, so what they open is not hidden behind it. A command runs in a login shell (`bash -lc`), so it sees the same PATH as your terminal.
@@ -165,6 +168,7 @@ Every reversible setting is also scriptable:
 ```sh
 omarchy-shell expose toggle                      # all windows; also: open, close
 omarchy-shell expose toggleApplication           # the focused app's windows; also: openApplication
+omarchy-shell expose toggleApp org.gnome.Nautilus,thunar  # those apps' windows, by app id; also: openApp
 omarchy-shell expose toggleDesktop               # show the desktop, or bring the windows back
 omarchy-shell expose desktop show                # show | hide | toggle | state
 omarchy-shell expose settings toggle             # also: open, close

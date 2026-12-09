@@ -220,14 +220,15 @@ Item {
     property bool surfaceMounted: false
     property bool hotCornerArmed: true
     property string filterText: ""
-    // "all-windows", or "app-windows" for the windows of one app, named by
-    // appKey (its app id in lower case), as macOS Application Windows does.
-    // Set by every open() and by switchOverviewMode() only, always together
-    // through applyOverviewMode(), so a mode is never paired with another
-    // mode's key. They keep their last values once closed and mean nothing
-    // then; anything reporting them checks `opened` first.
-    property string overviewMode: "all-windows"
-    property string appKey: ""
+    // "all-windows", or "app-windows" for the windows of the apps named by
+    // appKeys (their app ids in lower case), as macOS Application Windows
+    // does. appKeys is set by every open() and by switchOverviewMode() only,
+    // from appKeysFor(). Both keep their last values once closed and mean
+    // nothing then; anything reporting them checks `opened` first.
+    readonly property string overviewMode: root.appKeys.length ? "app-windows" : "all-windows"
+    property var appKeys: []
+    // What the search field calls the apps App windows shows.
+    readonly property string appWindowsName: root.overviewMode === "app-windows" ? root.appNamesFor(root.appKeys) : ""
     // A deferred intent, set when Desktop fires with Exposé open: the desktop
     // is shown once the overview has gone, so the two never fight over focus.
     // Consumed by finishDismiss(); cleared by open(), so reopening before the
@@ -462,7 +463,8 @@ Item {
         root.closeSettings();
         root.filterText = "";
         root.desktopAfterDismiss = false;
-        root.applyOverviewMode(root.payloadMode(payload));
+        var options = root.payloadOptions(payload);
+        root.appKeys = root.appKeysFor(options.mode, options.apps);
         root.workspaceScope = root.initialWorkspaceScope;
         root.dismissNotifyShell = false;
         if (root.surfaceMounted) {
@@ -553,35 +555,47 @@ Item {
         root.showOverview("all-windows", "");
     }
 
-    // { "mode": "app-windows" } opens on the focused app's windows; anything
-    // else, including no payload, opens on every window.
-    function payloadMode(payload) {
+    // { "mode": "app-windows" } opens on the focused app's windows, and with
+    // "apps": "id,id" on those apps' windows; anything else, including no
+    // payload, opens on every window.
+    function payloadOptions(payload) {
         try {
-            var options = typeof payload === "string" ? JSON.parse(payload || "{}") : (payload || {});
-            return options && options.mode === "app-windows" ? "app-windows" : "all-windows";
+            var options = typeof payload === "string" ? JSON.parse(payload || "{}") : payload;
+            return options && typeof options === "object" ? options : {};
         } catch (error) {
-            return "all-windows";
+            return {};
         }
     }
 
-    // App windows needs an app: with no window to take it from, it shows all.
-    function applyOverviewMode(mode) {
-        var key = mode === "app-windows" ? WindowModel.appKeyFor(root.originToplevel) : "";
-        root.overviewMode = key ? "app-windows" : "all-windows";
-        root.appKey = key;
+    // The apps a mode shows: none for every window; for App windows, those
+    // named by `appIds`, else the focused app. With no window to take the
+    // app from, App windows has none and shows every window.
+    function appKeysFor(mode, appIds) {
+        if (mode !== "app-windows")
+            return [];
+        var keys = WindowModel.appKeysFrom(appIds);
+        if (keys.length)
+            return keys;
+        var focused = WindowModel.appKeyFor(root.originToplevel);
+        return focused ? [focused] : [];
+    }
+
+    // Whether the open overview already shows a mode and its apps, in any order.
+    function showsOverviewMode(mode, appIds) {
+        var keys = root.appKeysFor(mode, appIds);
+        return keys.length === root.appKeys.length
+            && keys.every(function (key) { return root.appKeys.indexOf(key) !== -1; });
     }
 
     // A corner or key for a mode: opens Exposé in that mode, closes it when it
     // is already showing that mode, and otherwise switches in place, as macOS
     // moves between Mission Control and Application Windows.
-    function showOverview(mode, screenName) {
+    function showOverview(mode, screenName, appIds) {
         if (root.opened || root.openingPending) {
-            var wanted = mode === "app-windows" && WindowModel.appKeyFor(root.originToplevel)
-                ? "app-windows" : "all-windows";
-            if (wanted === root.overviewMode)
+            if (root.showsOverviewMode(mode, appIds))
                 root.dismiss();
             else
-                root.switchOverviewMode(wanted);
+                root.switchOverviewMode(mode, appIds);
             return;
         }
         var name = String(screenName || "");
@@ -589,12 +603,20 @@ Item {
             root.overviewScreenPinned = true;
             root.overviewScreenName = name;
         }
-        root.open(JSON.stringify({ mode: mode }));
+        root.open(JSON.stringify({ mode: mode, apps: appIds }));
     }
 
-    function switchOverviewMode(mode) {
+    // Opens Exposé in a mode, or switches an open one to it.
+    function openOverview(mode, appIds) {
+        if (!root.opened && !root.openingPending)
+            root.open(JSON.stringify({ mode: mode, apps: appIds }));
+        else if (!root.showsOverviewMode(mode, appIds))
+            root.switchOverviewMode(mode, appIds);
+    }
+
+    function switchOverviewMode(mode, appIds) {
         root.animationReplay = null;
-        root.applyOverviewMode(mode);
+        root.appKeys = root.appKeysFor(mode, appIds);
         root.filterText = "";
         root.hoveredToplevel = null;
         root.clearPreview();
@@ -721,7 +743,7 @@ Item {
 
     // Settings' animation preview: the overview really closes and, after a
     // moment on the desktop, opens again as it was, so both animations show as
-    // they are. Settings then returns to its page. Holds { mode, screen,
+    // they are. Settings then returns to its page. Holds { mode, apps, screen,
     // category }, and `reopened` once the overview is on its way back. Anything
     // else the user asks for meanwhile ends the preview: an opening, a
     // dismissal, another mode, Settings, the desktop, or a corner's action.
@@ -733,6 +755,7 @@ Item {
         // The shell is not told: the overview is back before it could matter.
         root.startDismiss(false, {
             mode: root.overviewMode,
+            apps: root.appKeys.join(","),
             screen: root.effectiveOverviewScreenName,
             category: root.settingsCategoryIndex,
             reopened: false
@@ -755,7 +778,7 @@ Item {
                 root.overviewScreenPinned = true;
                 root.overviewScreenName = replay.screen;
             }
-            root.open(JSON.stringify({ mode: replay.mode }));
+            root.open(JSON.stringify({ mode: replay.mode, apps: replay.apps }));
             replay.reopened = true;
             root.animationReplay = replay;
         }
@@ -1716,7 +1739,7 @@ Item {
             var ipc = root.sessionIpc[WindowModel.keyFor(top)];
             if (root.workspaceScope === "current" && !WindowModel.isOnWorkspace(top, currentWorkspace, ipc))
                 continue;
-            if (root.overviewMode === "app-windows" && !WindowModel.matchesApp(top, root.appKey, ipc))
+            if (root.overviewMode === "app-windows" && !WindowModel.matchesApp(top, root.appKeys, ipc))
                 continue;
             if (!needle || WindowModel.searchTextFor(top, ipc).indexOf(needle) !== -1)
                 result.push(top);
@@ -1808,6 +1831,19 @@ Item {
         var entries = DesktopEntries.applications ? DesktopEntries.applications.values : [];
         var entry = IconResolver.findEntry(entries, identity.candidates);
         return String((entry && entry.name) || WindowModel.appIdFor(top) || root.strings.t("window.appFallback"));
+    }
+
+    // Each app's name from one of its windows, else from the desktop entry
+    // its app key names, else the key itself.
+    function appNamesFor(keys) {
+        var entries = DesktopEntries.applications ? DesktopEntries.applications.values : [];
+        return keys.map(function (key) {
+            for (var index = 0; index < root.allToplevels.length; index++)
+                if (WindowModel.matchesApp(root.allToplevels[index], [key]))
+                    return root.appNameFor(root.allToplevels[index]);
+            var entry = IconResolver.findEntry(entries, [key]);
+            return String((entry && entry.name) || key);
+        }).join(", ");
     }
 
     function iconFor(top) {
@@ -2141,10 +2177,7 @@ Item {
             // "toggle", so calling open on an already-open overview closes it.
             // Mirrors close(), which correctly calls dismiss(). An overview
             // showing one app's windows widens to all of them.
-            if (!root.opened && !root.openingPending)
-                root.open("{}");
-            else if (root.overviewMode !== "all-windows")
-                root.switchOverviewMode("all-windows");
+            root.openOverview("all-windows");
             return "ok";
         }
         // App windows (macOS Application Windows): the focused app's windows,
@@ -2154,10 +2187,21 @@ Item {
             return "ok";
         }
         function openApplication(): string {
-            if (!root.opened && !root.openingPending)
-                root.open(JSON.stringify({ mode: "app-windows" }));
-            else if (root.overviewMode !== "app-windows")
-                root.switchOverviewMode("app-windows");
+            root.openOverview("app-windows");
+            return root.overviewMode;
+        }
+        // App windows for the apps named by app id, focused or not: one id,
+        // or several separated by commas, such as "org.gnome.Nautilus,thunar".
+        function toggleApp(appIds: string): string {
+            if (!WindowModel.appKeysFrom(appIds).length)
+                return "expected app ids, separated by commas";
+            root.showOverview("app-windows", "", appIds);
+            return "ok";
+        }
+        function openApp(appIds: string): string {
+            if (!WindowModel.appKeysFrom(appIds).length)
+                return "expected app ids, separated by commas";
+            root.openOverview("app-windows", appIds);
             return root.overviewMode;
         }
         // Desktop (macOS Show Desktop): a temporary peek at the desktop that
@@ -2251,7 +2295,7 @@ Item {
                 scope: root.workspaceScope,
                 filter: open ? root.filterText : "",
                 mode: open ? root.overviewMode : null,
-                app: open && root.overviewMode === "app-windows" ? root.appKey : null,
+                app: open && root.overviewMode === "app-windows" ? root.appKeys.join(",") : null,
                 desktop: showDesktop.phase,
                 windows: open ? root.filteredToplevels.length : 0,
                 selection: top ? root.windowLabel(top) : null,
@@ -2843,7 +2887,7 @@ Item {
                             Text {
                                 Layout.fillWidth: true
                                 text: root.filterText || (root.overviewMode === "app-windows"
-                                    ? root.strings.t("overview.filter.app").arg(root.appNameFor(root.originToplevel))
+                                    ? root.strings.t("overview.filter.app").arg(root.appWindowsName)
                                     : root.strings.t("overview.filter.all"))
                                 textFormat: Text.PlainText
                                 color: Commons.Color.menu.text
@@ -2995,11 +3039,16 @@ Item {
                         Text {
                             anchors.centerIn: parent
                             visible: overviewWindow.screenToplevels.length === 0
-                            text: root.filterText
-                                ? root.strings.t("overview.empty.noMatches")
-                                : (root.workspaceScope === "current"
-                                    ? root.strings.t("overview.empty.workspace").arg(overviewWindow.screenWorkspaceLabel)
-                                    : root.strings.t("overview.empty.none"))
+                            text: {
+                                if (root.filterText)
+                                    return root.strings.t("overview.empty.noMatches");
+                                var app = root.overviewMode === "app-windows";
+                                if (root.workspaceScope === "current")
+                                    return app
+                                        ? root.strings.t("overview.empty.appWorkspace").arg(root.appWindowsName).arg(overviewWindow.screenWorkspaceLabel)
+                                        : root.strings.t("overview.empty.workspace").arg(overviewWindow.screenWorkspaceLabel);
+                                return app ? root.strings.t("overview.empty.app").arg(root.appWindowsName) : root.strings.t("overview.empty.none");
+                            }
                             textFormat: Text.PlainText
                             color: Commons.Color.menu.text
                             opacity: 0.7

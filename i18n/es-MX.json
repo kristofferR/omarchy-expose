@@ -40,6 +40,8 @@
   "option.up": "Arriba",
   "option.wallpaper": "Fondo de pantalla",
   "option.zoom": "Zoom",
+  "overview.empty.app": "No hay ventanas de %1",
+  "overview.empty.appWorkspace": "No hay ventanas de %1 en el espacio de trabajo %2",
   "overview.empty.noMatches": "Ninguna ventana coincide",
   "overview.empty.none": "No hay ventanas abiertas",
   "overview.empty.workspace": "No hay ventanas en el espacio de trabajo %1",

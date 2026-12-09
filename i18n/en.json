@@ -40,6 +40,8 @@
   "option.up": "Up",
   "option.wallpaper": "Wallpaper",
   "option.zoom": "Zoom",
+  "overview.empty.app": "No %1 windows",
+  "overview.empty.appWorkspace": "No %1 windows on Workspace %2",
   "overview.empty.noMatches": "No matching windows",
   "overview.empty.none": "No open windows",
   "overview.empty.workspace": "No windows on Workspace %1",
