@@ -43,4 +43,16 @@ check "state shows the preview" "$(field preview)" true
 check "preview closes" "$(E preview)" off
 E close >/dev/null; sleep 1
 check "closed again" "$(field mounted)" false
+
+# App windows by app id, here the app of the window the overview first selected.
+check "openApp rejects no app ids" "$(E openApp ' , ')" "expected app ids, separated by commas"
+app=$(hyprctl -j clients | jq -r --arg address "$before" 'first(.[] | select(.address == $address) | .class) // empty')
+check "a listed window has an app id" "$([[ -n $app ]] && echo yes)" yes
+if [[ -n $app ]]; then
+  check "openApp opens App windows" "$(E openApp "$app")" app-windows; sleep 1.5
+  check "state names the app" "$(field app)" "${app,,}"
+  check "that app's windows are listed" "$(( $(field windows) >= 1 ))" 1
+  check "toggleApp ignores case and closes the same app" "$(E toggleApp "${app^^}")" ok; sleep 1
+  check "closed by toggleApp" "$(field opened)" false
+fi
 exit $((failures > 0))
