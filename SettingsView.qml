@@ -17,18 +17,21 @@ Item {
         return settingsView.controller.strings.t(key);
     }
 
-    // Copies of schema options with their labels, descriptions, and hints in
-    // the current language. Values stay as they are, and so does the English
-    // text when a catalog has no entry for an option.
-    function translatedOptions(options) {
+    // Copies of options with their labels, descriptions, and hints in the
+    // current language, keyed "option.<set>.<value>". The set is the setting
+    // or option list they come from, so the same value can read differently in
+    // two settings. Values stay as they are, and so does the English text when
+    // a catalog has no entry for an option.
+    function translatedOptions(set, options) {
         var strings = settingsView.controller.strings;
+        var prefix = "option." + set + ".";
         return options.map(function (option) {
             var copy = Object.assign({}, option);
-            copy.label = strings.t("option." + option.value, option.label);
+            copy.label = strings.t(prefix + option.value, option.label);
             if (option.description !== undefined)
-                copy.description = strings.t("option." + option.value + ".description", option.description);
+                copy.description = strings.t(prefix + option.value + ".description", option.description);
             if (option.hint !== undefined)
-                copy.hint = strings.t("option." + option.value + ".hint", option.hint);
+                copy.hint = strings.t(prefix + option.value + ".hint", option.hint);
             return copy;
         });
     }
@@ -246,7 +249,7 @@ Item {
         Layout.fillWidth: true
         property string value: "mirrored"
         signal chosen(string nextValue)
-        readonly property var options: settingsView.translatedOptions(SettingsSchema.options("multiMonitorMode"))
+        readonly property var options: settingsView.translatedOptions("multiMonitorMode", SettingsSchema.options("multiMonitorMode"))
         spacing: 0
         activeFocusOnTab: true
 
@@ -1236,7 +1239,7 @@ Item {
                                 id: backgroundModeChoices
                                 Layout.fillWidth: true
                                 value: settingsView.controller.backgroundMode
-                                options: settingsView.translatedOptions(SettingsSchema.options("backgroundMode"))
+                                options: settingsView.translatedOptions("backgroundMode", SettingsSchema.options("backgroundMode"))
                                 onChosen: function (value) { settingsView.controller.setSetting("backgroundMode", value); }
                             }
                         }
@@ -1323,7 +1326,7 @@ Item {
                                 id: selectionStyleChoices
                                 Layout.fillWidth: true
                                 value: settingsView.controller.selectionStyle
-                                options: settingsView.translatedOptions(SettingsSchema.options("selectionStyle"))
+                                options: settingsView.translatedOptions("selectionStyle", SettingsSchema.options("selectionStyle"))
                                 onChosen: function (value) { settingsView.controller.setSetting("selectionStyle", value); }
                             }
                         }
@@ -1336,7 +1339,7 @@ Item {
                                 id: previewPlacementChoices
                                 Layout.fillWidth: true
                                 value: settingsView.controller.previewPlacement
-                                options: settingsView.translatedOptions(SettingsSchema.options("previewPlacement"))
+                                options: settingsView.translatedOptions("previewPlacement", SettingsSchema.options("previewPlacement"))
                                 onChosen: function (value) { settingsView.controller.setSetting("previewPlacement", value); }
                             }
                         }
@@ -1376,7 +1379,7 @@ Item {
                                 id: closeButtonSideChoices
                                 Layout.fillWidth: true
                                 value: settingsView.controller.closeButtonSide
-                                options: settingsView.translatedOptions(SettingsSchema.options("closeButtonSide"))
+                                options: settingsView.translatedOptions("closeButtonSide", SettingsSchema.options("closeButtonSide"))
                                 onChosen: function (value) { settingsView.controller.setSetting("closeButtonSide", value); }
                             }
                         }
@@ -1408,7 +1411,7 @@ Item {
                                 Layout.fillWidth: true
                                 value: settingsView.controller.windowFooterStyle
                                 spacing: Style.spacing.md
-                                options: settingsView.translatedOptions(SettingsSchema.options("windowFooterStyle"))
+                                options: settingsView.translatedOptions("windowFooterStyle", SettingsSchema.options("windowFooterStyle"))
                                 onChosen: function (value) { settingsView.controller.setSetting("windowFooterStyle", value); }
                             }
                         }
@@ -1421,7 +1424,7 @@ Item {
                                 id: workspaceLabelStyleChoices
                                 Layout.fillWidth: true
                                 value: settingsView.controller.workspaceLabelStyle
-                                options: settingsView.translatedOptions(SettingsSchema.options("workspaceLabelStyle"))
+                                options: settingsView.translatedOptions("workspaceLabelStyle", SettingsSchema.options("workspaceLabelStyle"))
                                 onChosen: function (value) { settingsView.controller.setSetting("workspaceLabelStyle", value); }
                             }
                         }
@@ -1439,7 +1442,7 @@ Item {
                                 id: initialWorkspaceScopeChoices
                                 Layout.fillWidth: true
                                 value: settingsView.controller.initialWorkspaceScope
-                                options: settingsView.translatedOptions(SettingsSchema.options("initialWorkspaceScope"))
+                                options: settingsView.translatedOptions("initialWorkspaceScope", SettingsSchema.options("initialWorkspaceScope"))
                                 onChosen: function (value) { settingsView.controller.setSetting("initialWorkspaceScope", value); }
                             }
                         }
@@ -1548,7 +1551,7 @@ Item {
                                     Layout.fillWidth: settingsDialog.narrow
                                     Layout.alignment: Qt.AlignLeft | Qt.AlignVCenter
                                     value: settingsView.controller.hotCornerActions["top-left"]
-                                    options: settingsView.translatedOptions(SettingsSchema.cornerActionOptions())
+                                    options: settingsView.translatedOptions("cornerAction", SettingsSchema.cornerActionOptions())
                                     onChosen: function (value) { settingsView.controller.setHotCornerAction("top-left", value); }
                                 }
 
@@ -1569,7 +1572,7 @@ Item {
                                     Layout.fillWidth: settingsDialog.narrow
                                     Layout.alignment: Qt.AlignLeft | Qt.AlignVCenter
                                     value: settingsView.controller.hotCornerActions["top-right"]
-                                    options: settingsView.translatedOptions(SettingsSchema.cornerActionOptions())
+                                    options: settingsView.translatedOptions("cornerAction", SettingsSchema.cornerActionOptions())
                                     onChosen: function (value) { settingsView.controller.setHotCornerAction("top-right", value); }
                                 }
 
@@ -1590,7 +1593,7 @@ Item {
                                     Layout.fillWidth: settingsDialog.narrow
                                     Layout.alignment: Qt.AlignLeft | Qt.AlignVCenter
                                     value: settingsView.controller.hotCornerActions["bottom-left"]
-                                    options: settingsView.translatedOptions(SettingsSchema.cornerActionOptions())
+                                    options: settingsView.translatedOptions("cornerAction", SettingsSchema.cornerActionOptions())
                                     onChosen: function (value) { settingsView.controller.setHotCornerAction("bottom-left", value); }
                                 }
 
@@ -1611,7 +1614,7 @@ Item {
                                     Layout.fillWidth: settingsDialog.narrow
                                     Layout.alignment: Qt.AlignLeft | Qt.AlignVCenter
                                     value: settingsView.controller.hotCornerActions["bottom-right"]
-                                    options: settingsView.translatedOptions(SettingsSchema.cornerActionOptions())
+                                    options: settingsView.translatedOptions("cornerAction", SettingsSchema.cornerActionOptions())
                                     onChosen: function (value) { settingsView.controller.setHotCornerAction("bottom-right", value); }
                                 }
 
@@ -1707,7 +1710,7 @@ Item {
                                 id: animationStyleChoices
                                 Layout.fillWidth: true
                                 value: settingsView.controller.animationStyle
-                                options: settingsView.translatedOptions(SettingsSchema.options("animationStyle"))
+                                options: settingsView.translatedOptions("animationStyle", SettingsSchema.options("animationStyle"))
                                 onChosen: function (value) {
                                     settingsView.controller.clearAnimationTimingPreview();
                                     settingsView.controller.setSetting("animationStyle", value);
@@ -1740,7 +1743,7 @@ Item {
                                 id: slideDirectionChoices
                                 Layout.fillWidth: true
                                 value: String(settingsView.controller.slideDirection["in"])
-                                options: settingsView.translatedOptions(settingsView.slideDirectionOptions)
+                                options: settingsView.translatedOptions("slideDirection", settingsView.slideDirectionOptions)
                                 onChosen: function (value) { settingsView.controller.setSlideDirection(value); }
                             }
                         }
@@ -1754,7 +1757,7 @@ Item {
                                 id: slideDirectionInChoices
                                 Layout.fillWidth: true
                                 value: String(settingsView.controller.slideDirection["in"])
-                                options: settingsView.translatedOptions(settingsView.slideDirectionOptions)
+                                options: settingsView.translatedOptions("slideDirection", settingsView.slideDirectionOptions)
                                 onChosen: function (value) { settingsView.controller.setSlideDirectionIn(value); }
                             }
                         }
@@ -1768,7 +1771,7 @@ Item {
                                 id: slideDirectionOutChoices
                                 Layout.fillWidth: true
                                 value: String(settingsView.controller.slideDirection["out"])
-                                options: settingsView.translatedOptions(settingsView.slideDirectionOptions)
+                                options: settingsView.translatedOptions("slideDirection", settingsView.slideDirectionOptions)
                                 onChosen: function (value) { settingsView.controller.setSlideDirectionOut(value); }
                             }
                         }

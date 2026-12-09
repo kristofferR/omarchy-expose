@@ -225,7 +225,7 @@ After hiding the bottom text, you can restore it while Settings remains open. If
 
 Exposé follows the language picked under **Setup → Region → Language**, and switches with it without a restart. It ships in English and Spanish (`es-MX`).
 
-Its text lives in `i18n/`, one flat JSON catalog per Omarchy language code, as listed in `$OMARCHY_PATH/default/i18n/locales.json` (`de.json`, `pt-BR.json`, ...). `en.json` holds every string; to add a language, copy it under the new code and translate the values, keeping each `%1` and `%2`. A string counted by a number, such as `overview.windowCount`, is an object of plural forms (`one`, `few`, `many`, `other`) as the language needs them. A string missing from a catalog shows in English, so a translation can grow a few strings at a time. Option labels are keyed by their value (`option.glide`), and `./tests/check-translations` keeps the catalogs in step with the code.
+Its text lives in `i18n/`, one flat JSON catalog per Omarchy language code, as listed in `$OMARCHY_PATH/default/i18n/locales.json` (`de.json`, `pt-BR.json`, ...). `en.json` holds every string; to add a language, copy it under the new code and translate the values, keeping each `%1` and `%2`. A string counted by a number, such as `overview.windowCount`, is an object of plural forms (`one`, `few`, `many`, `other`) as the language needs them. A string missing from a catalog shows in English, so a translation can grow a few strings at a time. Option labels are keyed by their setting or option list and value (`option.animationStyle.glide`, `option.cornerAction.desktop`), so the same value can be worded differently in two settings, and `./tests/check-translations` keeps the catalogs in step with the code.
 
 ## Security and system changes
 

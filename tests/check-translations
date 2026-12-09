@@ -4,8 +4,8 @@
 #     of strings, or of plural forms with at least "other";
 #   - every key the code asks for is in en.json, and every key in en.json is
 #     asked for, so neither side goes stale;
-#   - every option in SettingsSchema.js and SettingsView.qml has its label (and
-#     description or hint) in en.json, with the same English text;
+#   - every option the settings translate has its label (and description or
+#     hint) in en.json as "option.<set>.<value>", with the code's English text;
 #   - a translation has only keys en.json has, with the same %1, %2... as the
 #     English, in every plural form.
 # Keys a translation leaves out fall back to English at runtime; they are
@@ -43,22 +43,40 @@ done
 # Keys asked for in the code: strings.t("..."), strings.tn("..."), tr("...").
 # A key ending in "." is a prefix the code completes, as "option." + value.
 used=$(rg --no-filename -o -r '$1' '\b(?:t|tn|tr)\("([a-zA-Z][a-zA-Z0-9.]*)"' --glob '*.qml' --glob '!tests/**' . | rg -v '\.$' | sort -u)
-# Option keys, from the English option labels in the code, as label|description|value
-# (a tab would let read merge an empty description into the next field).
-options=$(rg --no-filename -o -r '$1|$2|$3' \
-  '\{ label: "([^"]+)",(?: description: "([^"]+)",)? value: "([^"]+)"' SettingsSchema.js SettingsView.qml | sort -u)
-hints=$(rg --no-filename -o -r '$1|$2' 'value: "([^"]+)", group: "[^"]+", hint: "([^"]+)"' SettingsSchema.js | sort -u)
+# Option keys are "option.<set>.<value>", for the sets SettingsView.qml passes
+# to translatedOptions(): a schema spec ("backgroundMode: {") or an options list
+# ("function cornerActionOptions()", "property var slideDirectionOptions:").
+# Each option of those sets, from its English text in the code, as
+# set|value|label|description|hint (a tab would let read merge an empty field
+# into the next).
+translated_sets=$(rg --no-filename -o -r '$1' 'translatedOptions\("([a-zA-Z]+)"' SettingsView.qml | sort -u)
+option_pattern='\{ label: "([^"]+)",( description: "([^"]+)",)? value: "([^"]+)"(, group: "[^"]+")?(, hint: "([^"]+)")?'
+set_pattern='^[[:space:]]*(function |readonly property var )?([a-zA-Z]+)(Options\(\) \{|Options: \[|: \{)'
+options=$(
+  set=
+  while IFS= read -r line; do
+    if [[ $line =~ $set_pattern ]]; then
+      set=${BASH_REMATCH[2]}
+    elif [[ $line =~ $option_pattern && -n $set ]]; then
+      printf '%s|%s|%s|%s|%s\n' "$set" "${BASH_REMATCH[4]}" "${BASH_REMATCH[1]}" "${BASH_REMATCH[3]}" "${BASH_REMATCH[7]}"
+    fi
+  done < <(cat SettingsSchema.js SettingsView.qml) |
+    awk -F'|' 'NR == FNR { wanted[$1] = 1; next } $1 in wanted' <(printf '%s\n' "$translated_sets") - |
+    sort -u
+)
+while IFS= read -r set; do
+  [[ -z $set ]] || rg -q "^$set\|" <<<"$options" ||
+    fail "translatedOptions(\"$set\") names no option list in SettingsSchema.js or SettingsView.qml"
+done <<<"$translated_sets"
 
 expected=$(
   printf '%s\n' "$used"
-  while IFS='|' read -r label description value; do
+  while IFS='|' read -r set value label description hint; do
     [[ -n $value ]] || continue
-    echo "option.$value"
-    [[ -n $description ]] && echo "option.$value.description"
+    echo "option.$set.$value"
+    if [[ -n $description ]]; then echo "option.$set.$value.description"; fi
+    if [[ -n $hint ]]; then echo "option.$set.$value.hint"; fi
   done <<<"$options"
-  while IFS='|' read -r value hint; do
-    [[ -n $value ]] && echo "option.$value.hint"
-  done <<<"$hints"
 )
 expected=$(printf '%s\n' "$expected" | sed '/^$/d' | sort -u)
 defined=$(jq -r 'keys[]' "$english" | sort -u)
@@ -71,18 +89,18 @@ while IFS= read -r key; do
 done < <(comm -13 <(printf '%s\n' "$expected") <(printf '%s\n' "$defined"))
 
 english_text() { jq -r --arg key "$1" '.[$key] // empty' "$english"; }
-while IFS='|' read -r label description value; do
+while IFS='|' read -r set value label description hint; do
   [[ -n $value ]] || continue
-  [[ $(english_text "option.$value") == "$label" ]] ||
-    fail "option.$value in $english is not the code's label \"$label\""
-  if [[ -n $description && $(english_text "option.$value.description") != "$description" ]]; then
-    fail "option.$value.description in $english is not the code's \"$description\""
+  key=option.$set.$value
+  [[ $(english_text "$key") == "$label" ]] ||
+    fail "$key in $english is not the code's label \"$label\""
+  if [[ -n $description && $(english_text "$key.description") != "$description" ]]; then
+    fail "$key.description in $english is not the code's \"$description\""
+  fi
+  if [[ -n $hint && $(english_text "$key.hint") != "$hint" ]]; then
+    fail "$key.hint in $english is not the code's \"$hint\""
   fi
 done <<<"$options"
-while IFS='|' read -r value hint; do
-  [[ -n $value && $(english_text "option.$value.hint") != "$hint" ]] &&
-    fail "option.$value.hint in $english is not the code's \"$hint\""
-done <<<"$hints"
 
 # The placeholders of one catalog's entries, as "key<TAB>%1,%2" per string
 # (each plural form compared with the English "other").
