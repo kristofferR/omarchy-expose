@@ -124,6 +124,8 @@
   "settings.keysHint": "1–6 section   ↑↓ move   ←→ adjust   Esc close",
   "settings.livePreviews": "Live previews",
   "settings.livePreviews.description": "Keep previews moving while Exposé is open, so videos play and terminals scroll. Turn off to show stills instead, which use fewer resources and suit slower computers.",
+  "settings.minimizeUnselectedFloats": "Minimize unselected floats",
+  "settings.minimizeUnselectedFloats.description": "When you select a tiled window, minimize the floating windows on its workspace to the dock. Pinned windows and other windows of the selected app stay. Needs the dock to be on.",
   "settings.motion.previewAnimation": "Preview animation",
   "settings.movePointerToWindow": "Move pointer to window",
   "settings.movePointerToWindow.description": "Move the pointer to the window you activate from the overview.",

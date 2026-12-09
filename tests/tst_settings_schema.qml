@@ -10,6 +10,8 @@ TestCase {
         compare(Schema.read(null, "animationStyle"), "glide");
         compare(Schema.read(null, "backgroundBlur"), 4);
         compare(Schema.read(null, "moveCursorToWindow"), true);
+        compare(Schema.read(null, "minimizeFloatingOnTiledActivation"), false);
+        compare(Schema.read({minimizeFloatingOnTiledActivation: true}, "minimizeFloatingOnTiledActivation"), true);
         compare(Schema.read(null, "hotCornerAllDisplays"), false);
         compare(Schema.read(null, "hotCornerIgnoreFullscreen"), false);
     }

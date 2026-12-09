@@ -124,6 +124,8 @@
   "settings.keysHint": "1–6 sección   ↑↓ mover   ←→ ajustar   Esc cerrar",
   "settings.livePreviews": "Vistas previas en vivo",
   "settings.livePreviews.description": "Mantiene las vistas previas en movimiento mientras Exposé está abierto, así los videos se reproducen y las terminales se desplazan. Desactívalo para mostrar imágenes fijas, que usan menos recursos y van mejor en computadoras lentas.",
+  "settings.minimizeUnselectedFloats": "Minimizar flotantes no seleccionadas",
+  "settings.minimizeUnselectedFloats.description": "Al seleccionar una ventana en mosaico, minimiza al Dock las ventanas flotantes de su espacio de trabajo. Las ventanas fijadas y las demás ventanas de la app seleccionada se quedan. Necesita el Dock activado.",
   "settings.motion.previewAnimation": "Ver la animación",
   "settings.movePointerToWindow": "Mover el puntero a la ventana",
   "settings.movePointerToWindow.description": "Lleva el puntero a la ventana que activas desde la vista general.",

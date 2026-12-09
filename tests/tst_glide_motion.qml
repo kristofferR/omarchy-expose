@@ -126,4 +126,9 @@ TestCase {
         verify(GlideMotion.stackZ({floating: true, focusHistoryID: 4}, true)
             > GlideMotion.stackZ({fullscreen: 2, focusHistoryID: 0}));
     }
+
+    function test_chosenFloatStaysAboveLandingCards() {
+        verify(GlideMotion.stackZ({floating: true}, true, false)
+            > GlideMotion.stackZ({fullscreen: 2, focusHistoryID: 0}, false, true));
+    }
 }

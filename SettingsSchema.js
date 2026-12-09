@@ -123,6 +123,7 @@ var specs = {
     gesture4Spread: { fallback: "off", options: cornerActionOptions() },
     livePreviews: { fallback: true },
     moveCursorToWindow: { fallback: true },
+    minimizeFloatingOnTiledActivation: { fallback: false },
     showFooter: { fallback: true },
     closeButton: { fallback: false },
     closeButtonSide: {
