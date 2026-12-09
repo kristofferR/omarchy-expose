@@ -732,7 +732,7 @@ Item {
 
     // Settings' animation preview: the overview really closes and, after a
     // moment on the desktop, opens again as it was, so both animations show as
-    // they are. Settings then returns to its page. Holds { mode, screen,
+    // they are. Settings then returns to its page. Holds { mode, apps, screen,
     // category }, and `reopened` once the overview is on its way back. Anything
     // else the user asks for meanwhile ends the preview: an opening, a
     // dismissal, another mode, Settings, the desktop, or a corner's action.
@@ -744,6 +744,7 @@ Item {
         // The shell is not told: the overview is back before it could matter.
         root.startDismiss(false, {
             mode: root.overviewMode,
+            apps: root.appKeys.join(","),
             screen: root.effectiveOverviewScreenName,
             category: root.settingsCategoryIndex,
             reopened: false
@@ -766,7 +767,7 @@ Item {
                 root.overviewScreenPinned = true;
                 root.overviewScreenName = replay.screen;
             }
-            root.open(JSON.stringify({ mode: replay.mode }));
+            root.open(JSON.stringify({ mode: replay.mode, apps: replay.apps }));
             replay.reopened = true;
             root.animationReplay = replay;
         }
