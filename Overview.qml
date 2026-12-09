@@ -327,6 +327,11 @@ Item {
         // Fingers that rested before lifting were not flicking.
         var velocity = Date.now() - track.time > 100 ? 0 : track.velocity;
         if (!Gestures.endsOpen(track.progress, velocity, track.opening, cancelled)) {
+            // An opening given up part way has never settled, so the exit
+            // would not check for a preview to fly home; with none, Glide
+            // fades out whole, as the closing gesture does.
+            if (track.opening && root.glideStyle && root.surfaceMounted && !root.glideAnythingLands())
+                root.glideFading = true;
             root.dismiss();
             return;
         }
