@@ -46,6 +46,17 @@ TestCase {
         verify(store !== null);
     }
 
+    function test_readsDockVisibilityAsOmarchyDoes() {
+        store.load(config(hostEntry));
+        compare(store.dockVisibility, "first-app");
+        store.load(JSON.stringify({version: 1, dock: {autohide: true}, plugins: [hostEntry]}));
+        compare(store.dockVisibility, "hidden");
+        store.load(JSON.stringify({version: 1, dock: {visibility: " Off ", autohide: true}, plugins: [hostEntry]}));
+        compare(store.dockVisibility, "off");
+        store.load(JSON.stringify({version: 1, dock: {visibility: "sometimes", autohide: true}, plugins: [hostEntry]}));
+        compare(store.dockVisibility, "hidden");
+    }
+
     function test_loadsSavedSettingsAndExternalChanges() {
         verify(!store.ready);
         store.load(config(hostEntry));

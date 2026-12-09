@@ -268,6 +268,10 @@ Item {
     readonly property int hotCornerDepth: Style.space(6)
     readonly property bool moveCursorToWindow: SettingsSchema.read(root.pluginEntry, "moveCursorToWindow")
     readonly property bool minimizeFloatingOnTiledActivation: SettingsSchema.read(root.pluginEntry, "minimizeFloatingOnTiledActivation")
+    // Minimized windows come back only through the dock, so Omarchy does not
+    // minimize while the dock is off, and neither does this setting.
+    readonly property bool minimizeUnselectedFloats: root.minimizeFloatingOnTiledActivation
+        && pluginSettings.dockVisibility !== "off"
     readonly property string multiMonitorMode: SettingsSchema.read(root.pluginEntry, "multiMonitorMode")
     readonly property bool showFooter: SettingsSchema.read(root.pluginEntry, "showFooter")
     readonly property bool closeButton: SettingsSchema.read(root.pluginEntry, "closeButton")
@@ -1446,7 +1450,7 @@ Item {
         else
             root.setGlideLanding(special ? "" : GlideMotion.workspaceKey(ipc.workspace), special ? null : workspace.monitor);
         var address = WindowModel.addressFor(top);
-        if (address && root.minimizeFloatingOnTiledActivation && !floating)
+        if (address && root.minimizeUnselectedFloats && !floating)
             root.prepareActivationBeforeDismiss(address, root.activationRestoreWorkspaceId);
         // A raise alone cannot show a minimized window or put a float over a
         // fullscreen tile. Release the keyboard while the overview is still
@@ -1665,7 +1669,7 @@ Item {
             focus = "local p = hl.get_cursor_pos(); " + focus
                 + "; hl.dispatch(hl.dsp.cursor.move({ x = p.x, y = p.y }))";
         if (root.awaitingFloatingActivation)
-            focus += "; hl.dispatch(hl.dsp.event('expose:activation-ready:" + root.floatingActivationSequence + "'))";
+            focus += "; hl.dispatch(hl.dsp.event('expose.window-overview:activation-ready:" + root.floatingActivationSequence + "'))";
         Hyprland.dispatch("(function() " + focus + " end)");
     }
 
@@ -1697,7 +1701,7 @@ Item {
             ipc = Object.assign({}, ipc, { workspace: { id: root.activationRestoreWorkspaceId } });
         // Glide latches its landing rectangles before the compositor model
         // reports the moves. Let those cards fade in place as minimized cards.
-        if (root.minimizeFloatingOnTiledActivation && root.glideLandingTop
+        if (root.minimizeUnselectedFloats && root.glideLandingTop
                 && WindowModel.willMinimizeForTiledActivation(ipc, WindowModel.ipcFor(root.glideLandingTop),
                     root.activationRestoreWorkspaceId))
             return null;
@@ -2338,7 +2342,7 @@ Item {
                 root.toggle();
             if (event && event.name === "custom" && String(event.data).indexOf(Gestures.eventPrefix) === 0)
                 root.runGesture(String(event.data).slice(Gestures.eventPrefix.length));
-            if (event && event.name === "custom" && event.data === "expose:activation-ready:" + root.floatingActivationSequence)
+            if (event && event.name === "custom" && event.data === "expose.window-overview:activation-ready:" + root.floatingActivationSequence)
                 root.finishFloatingActivation();
             if (event && event.name === "fullscreen" && root.hotCornerIgnoreFullscreen)
                 Hyprland.refreshToplevels();

@@ -9,6 +9,8 @@ QtObject {
     property var shell: null
     property bool ready: false
     property var diskEntry: null
+    // Omarchy's dock setting, read as the dock's normalizeVisibility reads it.
+    property string dockVisibility: "first-app"
     property var pending: ({})
     property var inFlight: null
     property bool recovering: false
@@ -45,6 +47,10 @@ QtObject {
             return;
         }
 
+        var dock = config.dock && typeof config.dock === "object" ? config.dock : {};
+        var visibility = String(dock.visibility || "").trim().toLowerCase();
+        root.dockVisibility = ["always", "first-app", "hidden", "off"].indexOf(visibility) >= 0
+            ? visibility : (dock.autohide === true ? "hidden" : "first-app");
         var plugins = Array.isArray(config.plugins) ? config.plugins : [];
         var next = null;
         for (var i = 0; i < plugins.length; i++) {
