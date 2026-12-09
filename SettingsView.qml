@@ -1509,8 +1509,8 @@ Item {
                         }
 
                         SettingRow {
-                            label: "Minimize unselected floats"
-                            description: "When you select a tiled window, minimize the floating windows on its workspace to the dock. Pinned windows and other windows of the selected app stay. Needs the dock to be on."
+                            label: settingsView.tr("settings.minimizeUnselectedFloats")
+                            description: settingsView.tr("settings.minimizeUnselectedFloats.description")
 
                             Item { Layout.fillWidth: true }
 
