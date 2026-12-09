@@ -523,6 +523,7 @@ Item {
         // Taken before the overlay takes keyboard focus. Right after a shell
         // restart the active window is not known yet; focus history may be.
         root.originToplevel = Hyprland.activeToplevel || WindowModel.mostRecent(root.allToplevels);
+        root.clearSpecialRehide();
         // Reopening before the overlay is gone cancels the activation.
         root.pendingActivation = null;
         root.pendingWorkspace = null;
@@ -607,6 +608,15 @@ Item {
         root.animationReplay = replay || null;
         root.hoveredToplevel = null;
         root.clearPreview();
+        // Letting go of the keyboard gives it back to the window that had it.
+        // One on a hidden special workspace brings that workspace back, so a
+        // close that chose nothing hides it again (see onRawEvent).
+        if (root.opened) {
+            root.specialRehide = root.pendingActivation || root.pendingWorkspace
+                ? null : root.hiddenSpecialOf(root.originToplevel);
+            if (root.specialRehide)
+                specialRehideTimeout.restart();
+        }
         root.opened = false;
         root.dismissNotifyShell = root.dismissNotifyShell || notifyShell;
         if (root.backgroundBlurReleasePhase > 0)
@@ -624,6 +634,78 @@ Item {
         backgroundBlurSession.running = false;
         root.clearOverviewScreen();
         root.finishDismiss();
+    }
+
+    // The special workspace each display shows, by display name, as
+    // Hyprland's activespecial events report it; "" for none. Kept from the
+    // events rather than read from the last refresh, which a keybind pressed
+    // while the overview is open leaves out of date.
+    property var shownSpecials: ({})
+    function specialShownOn(monitor) {
+        var name = String(monitor.name || "");
+        if (root.shownSpecials.hasOwnProperty(name))
+            return root.shownSpecials[name];
+        var shown = monitor.lastIpcObject ? monitor.lastIpcObject.specialWorkspace : null;
+        return shown ? String(shown.name || "") : "";
+    }
+
+    // A special workspace to hide again once Hyprland brings it back:
+    // { name, monitor, address, focused }, or null.
+    property var specialRehide: null
+    function hiddenSpecialOf(top) {
+        var name = top && top.workspace ? String(top.workspace.name || "") : "";
+        var monitor = top ? top.monitor : null;
+        var address = top ? String(top.address || "").replace(/^0x/, "") : "";
+        if (name.indexOf("special:") !== 0 || !monitor || !address || root.specialShownOn(monitor) === name)
+            return null;
+        return { name: name, monitor: String(monitor.name || ""), address: address, focused: false };
+    }
+
+    // Hyprland hands the keyboard back, and with it the special workspace,
+    // within a frame or two. Only that return counts: one asked for later,
+    // by a key or a command, is left alone.
+    function handleSpecialRehideEvent(event) {
+        var rehide = root.specialRehide;
+        if (event.name === "activewindowv2") {
+            var address = String(event.data || "").replace(/^0x/, "");
+            // Empty while the overlay holds the keyboard.
+            if (!rehide || !address)
+                return;
+            if (address === rehide.address)
+                rehide.focused = true;
+            else
+                root.clearSpecialRehide();
+            return;
+        }
+        var data = String(event.data || "");
+        var comma = data.lastIndexOf(",");
+        var shown = data.slice(0, comma);
+        var monitor = data.slice(comma + 1);
+        var next = Object.assign({}, root.shownSpecials);
+        next[monitor] = shown;
+        root.shownSpecials = next;
+        if (!rehide || monitor !== rehide.monitor)
+            return;
+        root.clearSpecialRehide();
+        var lua = root.luaMonitorName(monitor);
+        // Hyprland may have moved on since it sent the event, so it checks
+        // that this is still the workspace shown as it hides it.
+        if (rehide.focused && shown === rehide.name && lua)
+            Hyprland.dispatch("(function() local m = hl.get_monitor('" + lua + "'); "
+                + "local shown = m and m.active_special_workspace; "
+                + "if shown and shown.name == " + root.luaString(rehide.name)
+                + " then m:set_special_workspace(nil) end end)");
+    }
+
+    function clearSpecialRehide() {
+        root.specialRehide = null;
+        specialRehideTimeout.stop();
+    }
+
+    Timer {
+        id: specialRehideTimeout
+        interval: 500
+        onTriggered: root.specialRehide = null
     }
 
     function beginExitMotion() {
@@ -1491,6 +1573,11 @@ Item {
         Hyprland.dispatch("(function() " + prepare + " end)");
     }
 
+    // Any text as a Lua string, such as a workspace name, which can hold quotes.
+    function luaString(text) {
+        return "'" + String(text).replace(/[\\']/g, "\\$&").replace(/\n/g, "\\n").replace(/\r/g, "\\r") + "'";
+    }
+
     // A connector name that is safe to put in a Lua string.
     function luaMonitorName(screenName) {
         var name = String(screenName || "");
@@ -2338,6 +2425,8 @@ Item {
                 // A reload clears every gesture.
                 root.syncGestures();
             }
+            if (event && (event.name === "activespecial" || event.name === "activewindowv2"))
+                root.handleSpecialRehideEvent(event);
             if (event && event.name === "custom" && event.data === "expose.window-overview:toggle")
                 root.toggle();
             if (event && event.name === "custom" && String(event.data).indexOf(Gestures.eventPrefix) === 0)
