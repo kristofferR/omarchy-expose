@@ -8,10 +8,10 @@
 
 // Hyprland names pinches by zoom: fingers coming together zoom out.
 var kinds = [
-    { name: "up", label: "Swipe up", key: "Up", direction: "up" },
-    { name: "down", label: "Swipe down", key: "Down", direction: "down" },
-    { name: "pinch", label: "Pinch", key: "Pinch", direction: "pinchout" },
-    { name: "spread", label: "Spread", key: "Spread", direction: "pinchin" }
+    { name: "up", key: "Up", direction: "up" },
+    { name: "down", key: "Down", direction: "down" },
+    { name: "pinch", key: "Pinch", direction: "pinchout" },
+    { name: "spread", key: "Spread", direction: "pinchin" }
 ];
 
 var fingerCounts = [3, 4];
@@ -59,10 +59,4 @@ function commandFor(entry, slot) {
 function helperArgument(slot, mode) {
     var p = parts(slot);
     return [slot, p.fingers, p.kind.direction, mode].join(":");
-}
-
-// "Four-finger pinch", for the command field of a slot.
-function title(slot) {
-    var p = parts(slot);
-    return (p.fingers === 3 ? "Three" : "Four") + "-finger " + p.kind.label.toLowerCase();
 }

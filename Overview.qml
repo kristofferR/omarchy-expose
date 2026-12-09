@@ -26,7 +26,17 @@ Item {
     property var manifest: null
     readonly property alias windowBorders: compositorBorders
     WindowBorders { id: compositorBorders }
-    ShowDesktop { id: showDesktop }
+    // The plugin's text in the language picked in Omarchy, from i18n/.
+    Commons.Translations {
+        id: translations
+        directory: Qt.resolvedUrl("i18n")
+    }
+    readonly property var strings: translations
+
+    ShowDesktop {
+        id: showDesktop
+        strings: root.strings
+    }
     readonly property string pluginId: String((root.manifest && root.manifest.id) || "expose.window-overview")
     readonly property string pluginDir: String((root.manifest && root.manifest.__sourceDir)
         || (Quickshell.env("HOME") + "/.config/omarchy/plugins/" + root.pluginId))
@@ -40,6 +50,7 @@ Item {
     }
 
     UpdateNotice {
+        strings: root.strings
         pluginDir: root.pluginDir
         entry: pluginSettings.diskEntry
         settingsReady: pluginSettings.ready
@@ -1736,6 +1747,8 @@ Item {
     }
 
     function formatWorkspaceLabel(name) {
+        if (String(name) === WindowModel.MINIMIZED_WORKSPACE)
+            return root.strings.t("window.minimized");
         return WindowModel.formatWorkspaceLabel(name, root.workspaceLabelStyle);
     }
 
@@ -1744,7 +1757,7 @@ Item {
     }
 
     function workspaceLabel(top) {
-        return "Workspace " + root.workspaceName(top);
+        return root.strings.t("workspace.named").arg(root.workspaceName(top));
     }
 
     function monitorForScreen(screenName) {
@@ -1776,8 +1789,8 @@ Item {
 
     function workspaceScopeLabelForScreen(screenName) {
         return root.workspaceScope === "current"
-            ? "Workspace " + root.activeWorkspaceLabelForScreen(screenName)
-            : "All workspaces";
+            ? root.strings.t("workspace.named").arg(root.activeWorkspaceLabelForScreen(screenName))
+            : root.strings.t("overview.scope.all");
     }
 
     function isOnScreen(top, screenName) {
@@ -1897,7 +1910,7 @@ Item {
         var identity = IconResolver.identityFor(top);
         var entries = DesktopEntries.applications ? DesktopEntries.applications.values : [];
         var entry = IconResolver.findEntry(entries, identity.candidates);
-        return String((entry && entry.name) || WindowModel.appIdFor(top) || "App");
+        return String((entry && entry.name) || WindowModel.appIdFor(top) || root.strings.t("window.appFallback"));
     }
 
     // Each app's name from one of its windows, else from the desktop entry
@@ -2981,8 +2994,8 @@ Item {
                             Text {
                                 Layout.fillWidth: true
                                 text: root.filterText || (root.overviewMode === "app-windows"
-                                    ? root.appWindowsName + " windows · type to filter…"
-                                    : "Type to filter windows…")
+                                    ? root.strings.t("overview.filter.app").arg(root.appWindowsName)
+                                    : root.strings.t("overview.filter.all"))
                                 textFormat: Text.PlainText
                                 color: Commons.Color.menu.text
                                 opacity: root.filterText ? 1 : 0.6
@@ -2991,7 +3004,7 @@ Item {
                                 elide: Text.ElideRight
                             }
                             Text {
-                                text: overviewWindow.screenToplevels.length + " windows"
+                                text: root.strings.tn("overview.windowCount", overviewWindow.screenToplevels.length).arg(overviewWindow.screenToplevels.length)
                                 textFormat: Text.PlainText
                                 color: Commons.Color.menu.text
                                 opacity: 0.55
@@ -3008,7 +3021,7 @@ Item {
                             Text {
                                 Layout.maximumWidth: Style.space(176)
                                 text: searchBar.width < Style.space(640)
-                                    ? (root.workspaceScope === "all" ? "All" : "WS " + overviewWindow.screenWorkspaceLabel)
+                                    ? (root.workspaceScope === "all" ? root.strings.t("overview.scope.allShort") : root.strings.t("workspace.short").arg(overviewWindow.screenWorkspaceLabel))
                                     : overviewWindow.screenScopeLabel
                                 textFormat: Text.PlainText
                                 color: Commons.Color.accent
@@ -3135,11 +3148,13 @@ Item {
                             visible: overviewWindow.screenToplevels.length === 0
                             text: {
                                 if (root.filterText)
-                                    return "No matching windows";
-                                var windows = root.overviewMode === "app-windows" ? root.appWindowsName + " windows" : "windows";
+                                    return root.strings.t("overview.empty.noMatches");
+                                var app = root.overviewMode === "app-windows";
                                 if (root.workspaceScope === "current")
-                                    return "No " + windows + " on Workspace " + overviewWindow.screenWorkspaceLabel;
-                                return root.overviewMode === "app-windows" ? "No " + windows : "No open windows";
+                                    return app
+                                        ? root.strings.t("overview.empty.appWorkspace").arg(root.appWindowsName).arg(overviewWindow.screenWorkspaceLabel)
+                                        : root.strings.t("overview.empty.workspace").arg(overviewWindow.screenWorkspaceLabel);
+                                return app ? root.strings.t("overview.empty.app").arg(root.appWindowsName) : root.strings.t("overview.empty.none");
                             }
                             textFormat: Text.PlainText
                             color: Commons.Color.menu.text
@@ -3153,6 +3168,11 @@ Item {
 
                     RowLayout {
                         Layout.alignment: Qt.AlignHCenter
+                        // On a narrow display the hints give way, so the
+                        // Settings link always fits. Not filling keeps the
+                        // row centered when there is room.
+                        Layout.fillWidth: false
+                        Layout.maximumWidth: overviewColumn.width
                         spacing: Style.spacing.xl
                         visible: root.showFooter && overviewWindow.acceptsKeyboard
                         opacity: root.glideChrome
@@ -3161,9 +3181,12 @@ Item {
                         layer.effect: BackdropShadow {}
 
                         Text {
-                            text: "← ↑ ↓ → navigate   Space preview   Tab scope   "
-                                + (root.workspaceStrip ? "1–0 workspace   " : "")
-                                + "Shift+Q close   Enter open   Esc close"
+                            Layout.fillWidth: true
+                            Layout.maximumWidth: implicitWidth
+                            elide: Text.ElideRight
+                            text: root.workspaceStrip
+                                ? root.strings.t("overview.hintsWithWorkspaces")
+                                : root.strings.t("overview.hints")
                             textFormat: Text.PlainText
                             color: Commons.Color.menu.text
                             opacity: 0.55
@@ -3174,7 +3197,7 @@ Item {
                         Text {
                             id: settingsControl
                             property bool hovered: false
-                            text: "Settings"
+                            text: root.strings.t("overview.settings")
                             textFormat: Text.PlainText
                             color: settingsControl.hovered ? Style.hoverStateColor(Commons.Color.menu.text, Commons.Color.accent) : Commons.Color.menu.text
                             font.family: Style.font.menuFamily
