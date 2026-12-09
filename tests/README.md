@@ -48,6 +48,12 @@ into an offscreen Qt Quick test. It checks immediate activation, one-shot dwell,
 exit/disable cancellation, and transitions through the overlapping strips in both
 directions. It runs as part of `./validate`.
 
+`./tests/check-special-rehide-runtime` likewise extracts `open()`,
+`startDismiss()`, and the code that keeps a hidden special workspace hidden, and
+feeds it simulated Hyprland events. It checks that the workspace is hidden again
+only when focus returns to the window that had it, on its own display and in
+time, and not after a reopening or a choice. It runs as part of `./validate`.
+
 `tst_screen_layout.qml` covers outermost-display selection with mixed logical
 sizes, negative coordinates, stacked displays, layout changes, and removal.
 
