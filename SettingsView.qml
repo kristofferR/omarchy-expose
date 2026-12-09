@@ -5,6 +5,7 @@ import qs.Commons
 import qs.Commons as Commons
 import qs.Ui as Ui
 import "SettingsSchema.js" as SettingsSchema
+import "Gestures.js" as Gestures
 
 Item {
     id: settingsView
@@ -35,7 +36,25 @@ Item {
             return copy;
         });
     }
-    readonly property var categories: [tr("settings.category.appearance"), tr("settings.category.windows"), tr("settings.category.windowLabels"), tr("settings.category.workspaces"), tr("settings.category.hotCorners"), tr("settings.category.motion")]
+    // Gesture names by Gestures.js kind, and each slot's whole title, since
+    // word order differs between languages.
+    readonly property var gestureKindLabels: ({
+        up: tr("settings.gestures.swipeUp"),
+        down: tr("settings.gestures.swipeDown"),
+        pinch: tr("settings.gestures.pinch"),
+        spread: tr("settings.gestures.spread")
+    })
+    readonly property var gestureTitles: ({
+        "3-up": tr("settings.gestures.threeFingerSwipeUp"),
+        "4-up": tr("settings.gestures.fourFingerSwipeUp"),
+        "3-down": tr("settings.gestures.threeFingerSwipeDown"),
+        "4-down": tr("settings.gestures.fourFingerSwipeDown"),
+        "3-pinch": tr("settings.gestures.threeFingerPinch"),
+        "4-pinch": tr("settings.gestures.fourFingerPinch"),
+        "3-spread": tr("settings.gestures.threeFingerSpread"),
+        "4-spread": tr("settings.gestures.fourFingerSpread")
+    })
+    readonly property var categories: [tr("settings.category.appearance"), tr("settings.category.windows"), tr("settings.category.windowLabels"), tr("settings.category.workspaces"), tr("settings.category.cornersAndGestures"), tr("settings.category.motion")]
     readonly property int navigationColumns: settingsDialog.narrow ? (settingsDialog.width < Style.space(540) ? 2 : 3) : 1
     readonly property int navigationRows: Math.ceil(categories.length / navigationColumns)
     readonly property var slideDirectionOptions: [
@@ -767,10 +786,126 @@ Item {
         }
     }
 
-    // The shell command a corner runs, saved on Enter or when focus leaves.
+    // One gesture on one finger count: its action, or "In use" when Hyprland
+    // gave the gesture to another one first.
+    component GestureCell: Item {
+        id: gestureCell
+        property string slot: ""
+        readonly property bool taken: settingsView.controller.gestureStates[gestureCell.slot] === "taken"
+        readonly property alias dropdown: cellDropdown
+        Layout.fillWidth: true
+        Layout.preferredWidth: Style.space(150)
+        implicitHeight: Style.spacing.controlHeight
+
+        SettingDropdown {
+            id: cellDropdown
+            anchors.fill: parent
+            visible: !gestureCell.taken
+            value: settingsView.controller.gestureActions[gestureCell.slot] || "off"
+            options: settingsView.translatedOptions("cornerAction", SettingsSchema.cornerActionOptions())
+            onChosen: function (value) { settingsView.controller.setSetting(Gestures.keyFor(gestureCell.slot), value); }
+        }
+
+        Text {
+            anchors.left: parent.left
+            anchors.leftMargin: Style.spacing.controlPaddingX
+            anchors.verticalCenter: parent.verticalCenter
+            visible: gestureCell.taken
+            text: settingsView.tr("settings.gestures.inUse")
+            textFormat: Text.PlainText
+            color: Commons.Color.menu.text
+            opacity: 0.45
+            font.family: Style.font.menuFamily
+            font.pixelSize: Style.font.bodySmall
+        }
+    }
+
+    // A row of the gesture grid: the label column, then one column per finger
+    // count. Rows share these widths, so the columns line up.
+    component GestureGridRow: RowLayout {
+        id: gridRow
+        default property alias content: gridCells.data
+        property string label: ""
+        property bool heading: false
+        objectName: "settingRow"
+        Layout.fillWidth: true
+        spacing: Style.spacing.sm
+
+        Text {
+            Layout.preferredWidth: settingsDialog.narrow ? Style.space(96) : Style.space(180)
+            Layout.alignment: Qt.AlignVCenter
+            text: gridRow.label
+            textFormat: Text.PlainText
+            color: Commons.Color.menu.text
+            opacity: gridRow.heading ? 0.65 : 1
+            font.family: Style.font.menuFamily
+            font.pixelSize: gridRow.heading ? Style.font.caption : Style.font.body
+            wrapMode: Text.WordWrap
+        }
+
+        RowLayout {
+            id: gridCells
+            Layout.fillWidth: true
+            spacing: Style.spacing.sm
+        }
+    }
+
+    // A gesture's row of the grid: its action on three and on four fingers.
+    component GestureActionRow: GestureGridRow {
+        id: actionRow
+        property var kind: null
+        readonly property var cells: [threeFingers.dropdown, fourFingers.dropdown]
+        label: actionRow.kind ? settingsView.gestureKindLabels[actionRow.kind.name] : ""
+
+        GestureCell { id: threeFingers; slot: actionRow.kind ? Gestures.slotFor(3, actionRow.kind.name) : "" }
+        GestureCell { id: fourFingers; slot: actionRow.kind ? Gestures.slotFor(4, actionRow.kind.name) : "" }
+    }
+
+    // The command of a gesture, shown while its action is Command.
+    component GestureCommandRow: GestureGridRow {
+        id: commandRow
+        property string slot: ""
+        readonly property alias field: gestureCommandField
+        label: settingsView.gestureTitles[commandRow.slot] || ""
+        visible: settingsView.controller.gestureActions[commandRow.slot] === "command"
+            && settingsView.controller.gestureStates[commandRow.slot] !== "taken"
+
+        SettingCommandField {
+            id: gestureCommandField
+            Layout.fillWidth: true
+            slot: commandRow.slot
+        }
+    }
+
+    // A column heading of the gesture grid.
+    component GestureHeading: Text {
+        Layout.fillWidth: true
+        Layout.preferredWidth: Style.space(150)
+        leftPadding: Style.spacing.controlPaddingX
+        textFormat: Text.PlainText
+        color: Commons.Color.menu.text
+        opacity: 0.65
+        font.family: Style.font.menuFamily
+        font.pixelSize: Style.font.caption
+        elide: Text.ElideRight
+    }
+
+    // The shell command a corner or a gesture runs, saved on Enter or when
+    // focus leaves. Set position for a corner, slot for a gesture.
     component SettingCommandField: Ui.TextField {
         id: commandField
         property string position: ""
+        property string slot: ""
+        readonly property string stored: commandField.slot
+            ? settingsView.controller.gestureCommands[commandField.slot] || ""
+            : settingsView.controller.hotCornerCommands[commandField.position] || ""
+
+        function save() {
+            if (commandField.slot)
+                settingsView.controller.setGestureCommand(commandField.slot, commandField.text);
+            else
+                settingsView.controller.setHotCornerCommand(commandField.position, commandField.text);
+        }
         foreground: Commons.Color.menu.text
         font.family: Style.font.menuFamily
         font.pixelSize: Style.font.bodySmall
@@ -780,7 +915,7 @@ Item {
         // Follows the stored command except while being edited.
         Binding on text {
             when: !commandField.activeFocus
-            value: settingsView.controller.hotCornerCommands[commandField.position] || ""
+            value: commandField.stored
             restoreMode: Binding.RestoreNone
         }
 
@@ -791,11 +926,11 @@ Item {
             // Escape closes settings before the field loses focus, which
             // would drop the edit, so it is saved first and Escape goes on.
             else if (event.key === Qt.Key_Escape) {
-                settingsView.controller.setHotCornerCommand(commandField.position, commandField.text);
+                commandField.save();
                 event.accepted = false;
             }
         }
-        onEditingFinished: settingsView.controller.setHotCornerCommand(commandField.position, commandField.text)
+        onEditingFinished: commandField.save()
     }
 
     component SettingsPage: Flickable {
@@ -1035,10 +1170,26 @@ Item {
             [livePreviewsToggle, selectionStyleChoices, previewPlacementChoices, movePointerToggle, closeButtonToggle, closeButtonSideChoices, reorderWindowsToggle],
             [windowFooterChoices, workspaceLabelStyleChoices],
             [initialWorkspaceScopeChoices, displayModeChoicesControl, specialWorkspacesToggle, workspaceStripToggle, workspaceDragToggle, workspaceStripIconsToggle],
-            [hotCornerToggle, hotCornerTopLeftAction, hotCornerTopLeftCommand, hotCornerTopRightAction, hotCornerTopRightCommand, hotCornerBottomLeftAction, hotCornerBottomLeftCommand, hotCornerBottomRightAction, hotCornerBottomRightCommand, hotCornerAllDisplaysToggle, hotCornerIgnoreFullscreenToggle, hotCornerDelaySlider],
+            [hotCornerToggle, hotCornerTopLeftAction, hotCornerTopLeftCommand, hotCornerTopRightAction, hotCornerTopRightCommand, hotCornerBottomLeftAction, hotCornerBottomLeftCommand, hotCornerBottomRightAction, hotCornerBottomRightCommand, hotCornerAllDisplaysToggle, hotCornerIgnoreFullscreenToggle, hotCornerDelaySlider].concat(settingsView.gestureFocusItems()),
             [motionAnimateButton, animationStyleChoices, animationSameSpeedToggle, slideDirectionChoices, slideDirectionInChoices, slideDirectionOutChoices, animationSpeedSlider, animationInSlider, animationOutSlider]
         ];
         return settingsView.availableFocusItems([categoryButton].concat(controls[settingsView.controller.settingsCategoryIndex] || []));
+    }
+
+    // The gesture grid's dropdowns row by row, then their command fields.
+    function gestureFocusItems() {
+        var items = [];
+        for (var row = 0; row < gestureRows.count; row++) {
+            var actionRow = gestureRows.itemAt(row) as GestureActionRow;
+            if (actionRow)
+                items = items.concat(actionRow.cells);
+        }
+        for (var index = 0; index < gestureCommandRows.count; index++) {
+            var commandRow = gestureCommandRows.itemAt(index) as GestureCommandRow;
+            if (commandRow)
+                items.push(commandRow.field);
+        }
+        return items;
     }
 
     function footerConfirmationFocusItems() {
@@ -1517,7 +1668,7 @@ Item {
 
                     SettingsPage {
                         categoryIndex: 4
-                        title: settingsView.tr("settings.section.activateFromACorner")
+                        title: settingsView.tr("settings.section.activateFromACornerOrAGesture")
 
                         SettingRow {
                             label: settingsView.tr("settings.enableHotCorners")
@@ -1684,6 +1835,43 @@ Item {
                                 onEdited: function (value) { settingsView.controller.hotCornerDelayPreview = value; }
                                 onCommitted: function (value) {
                                     settingsView.controller.hotCornerDelayPreview = settingsView.controller.setSetting("hotCornerDelay", value);
+                                }
+                            }
+                        }
+
+                        SettingRow {
+                            label: settingsView.tr("settings.gestures")
+                            description: settingsView.tr("settings.gestures.description")
+                        }
+
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            Layout.topMargin: Style.spacing.sm
+                            spacing: Style.spacing.xs
+
+                            GestureGridRow {
+                                heading: true
+                                GestureHeading { text: settingsView.tr("settings.gestures.threeFingers") }
+                                GestureHeading { text: settingsView.tr("settings.gestures.fourFingers") }
+                            }
+
+                            Repeater {
+                                id: gestureRows
+                                model: Gestures.kinds
+
+                                delegate: GestureActionRow {
+                                    required property var modelData
+                                    kind: modelData
+                                }
+                            }
+
+                            Repeater {
+                                id: gestureCommandRows
+                                model: Gestures.slots
+
+                                delegate: GestureCommandRow {
+                                    required property string modelData
+                                    slot: modelData
                                 }
                             }
                         }

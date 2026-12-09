@@ -1,6 +1,6 @@
 # Exposé for Omarchy
 
-macOS-style Exposé for Omarchy: one key or a hot corner shows every open window as a live preview. Type to search, press Space to Quick Look, press Enter to launch. Hot corners work the way they do on a Mac, with All windows, App windows, and Desktop actions.
+macOS-style Exposé for Omarchy: one key, a hot corner, or a trackpad swipe shows every open window as a live preview. Type to search, press Space to Quick Look, press Enter to launch. Hot corners work the way they do on a Mac, with All windows, App windows, and Desktop actions.
 
 [![Exposé demo](https://github.com/kristofferR/omarchy-expose/releases/download/v5.5.0/demo.webp)](https://github.com/kristofferR/omarchy-expose/releases/download/v5.5.0/demo.mp4)
 
@@ -14,6 +14,7 @@ macOS-style Exposé for Omarchy: one key or a hot corner shows every open window
 - **Multi-monitor layouts.** Every display blurs and dims. All displays puts every window in one grid on the opening display; This display limits that grid to its own windows; Each display opens a separate grid of its own windows on every display.
 - **Built for Omarchy.** Runs inside Omarchy Shell, follows the active theme and language, and adds no packages, services, or daemons.
 - **Hot corners, the macOS way.** Give each screen corner its own action, as in macOS **Desktop & Dock → Hot Corners**: **All windows** (Mission Control), **App windows** (Application Windows: just the focused app's windows, minimized ones included), or **Desktop** (Show Desktop). Uses the outermost display by default, with an option for all displays.
+- **Trackpad gestures.** Swipe up with four fingers for every window, and down for the app's windows where Omarchy's own four-finger swipe down is off, as Mission Control and App Exposé do on a Mac. Swipes and pinches on three or four fingers can each run any hot corner action.
 
 Everything is tunable from the built-in Settings panel and over IPC, and changes apply instantly.
 
@@ -36,7 +37,7 @@ The underlying Quickshell, Hyprland, Bash, and coreutils support ships with Omar
 omarchy plugin add https://github.com/kristofferR/omarchy-expose.git --enable
 ```
 
-That's it: the top-left hot corner works right away. Choose an action for each corner under **Settings → Hot corners**, or see [Hot corners](#hot-corners). Optionally, bind keys in `~/.config/hypr/bindings.lua`, then run `hyprctl reload`:
+That's it: the top-left hot corner and a four-finger swipe up work right away, and so does a four-finger swipe down for App windows once Omarchy's own (fullscreen) is off. Choose an action for each corner and gesture under **Settings → Corners & gestures**, or see [Hot corners](#hot-corners) and [Trackpad gestures](#trackpad-gestures). Optionally, bind keys in `~/.config/hypr/bindings.lua`, then run `hyprctl reload`:
 
 ```lua
 o.bind("SUPER + E", "Exposé", hl.dsp.event("expose.window-overview:toggle"))
@@ -49,6 +50,7 @@ o.bind("SUPER + CTRL + G", "Exposé: Files windows", "omarchy-shell expose toggl
 ```
 
 Any unused chord works. Avoid modifier-only bindings such as standalone Super; Hyprland cannot reliably distinguish them from the start of normal Super shortcuts.
+
 
 To keep workspace swipes from changing the desktop behind Exposé, load its gesture helper once from `~/.config/hypr/input.lua`, then run `hyprctl reload`:
 
@@ -129,13 +131,19 @@ They behave like their macOS counterparts:
 - Every corner shares one latch: after a corner fires, none fires again until the pointer has left it, so resting in a corner never repeats an action.
 - With **Ignore fullscreen windows** on, corners rest on a display showing a fullscreen window, such as a video or a game. Maximized windows do not count, and a corner still closes Exposé or Desktop.
 
-Hot corners default to the outermost display: left corners use the leftmost display, and right corners use the rightmost. If displays share that edge, the topmost or bottommost one wins according to the corner. Enable **Hot corners → Use on all displays** to use every corner on every display. Avoid giving a corner to Exposé and to another hot-corner plugin at once.
+Hot corners default to the outermost display: left corners use the leftmost display, and right corners use the rightmost. If displays share that edge, the topmost or bottommost one wins according to the corner. Enable **Corners & gestures → Use on all displays** to use every corner on every display. Avoid giving a corner to Exposé and to another hot-corner plugin at once.
 
 Settings saved by older versions keep working: the one corner chosen there opens all windows until you change any corner.
 
+## Trackpad gestures
+
+Under **Settings → Corners & gestures**, a grid gives swipe up, swipe down, pinch, and spread on three and on four fingers an action each, from the same list as the corners. Four-finger swipe up opens All windows and four-finger swipe down App windows; the rest are off. A gesture starts its action as soon as Hyprland recognizes it, without waiting for your fingers to lift, and works like a corner: the same gesture closes Exposé again.
+
+Exposé registers its gestures with Hyprland itself, and again after every `hyprctl reload`, so `input.lua` needs nothing for them. A gesture your Hyprland config or Omarchy already uses comes first and shows as **In use** in the grid. Omarchy's own gestures take every three-finger swipe and four-finger swipes left, right, and down, so with them on, four-finger swipe down stays Omarchy's fullscreen. Swipes left and right stay with workspaces.
+
 ## Settings
 
-Open **Settings** from the footer while the overview is open. It is fully keyboard driven: 1-6 jump to a section, Up/Down move between controls, Left/Right adjust sliders and choices, Space or Enter flip toggles and press buttons, Escape closes. Changes apply immediately. Settings are grouped into **Appearance**, **Windows**, **Window labels**, **Workspaces**, **Hot corners**, and **Motion**, with explanatory text beneath the controls:
+Open **Settings** from the footer while the overview is open. It is fully keyboard driven: 1-6 jump to a section, Up/Down move between controls, Left/Right adjust sliders and choices, Space or Enter flip toggles and press buttons, Escape closes. Changes apply immediately. Settings are grouped into **Appearance**, **Windows**, **Window labels**, **Workspaces**, **Corners & gestures**, and **Motion**, with explanatory text beneath the controls:
 
 - Opening animation: Glide (default: windows fly between their places on screen and in the grid, as in Mission Control), Original, Fade, Zoom, or Slide. With Omarchy's animations off (`omarchy toggle animations`), the overview appears and disappears at once
 - Animation duration saved per mode, linked for in/out by default or expandable to separate timings
@@ -152,6 +160,7 @@ Open **Settings** from the footer while the overview is open. It is fully keyboa
 - Windows to include: All displays (one grid with every window), This display (one grid with that display's windows), or Each display (one grid of local windows per display)
 - Bottom text visibility. Hiding it requires confirmation and removes the Settings link
 - Hot corners on/off, an action for each corner from a list (All windows, App windows, Desktop, Notifications, Apps, Screensaver, Lock screen, Command, or Off; top left opens all windows by default), a command for each Command corner, All displays (off by default), Ignore fullscreen windows (off by default), and activation delay (0–1000 ms of pointer dwell before it fires; 0 is instant)
+- Trackpad gestures: an action from the same list for swipe up, swipe down, pinch, and spread on three and four fingers (four-finger swipe up opens all windows and swipe down the app's windows by default), and a command for each Command gesture
 - Move cursor to the activated window on/off
 - Close button: off (default) or on, a ✕ on the window under the pointer that closes it, in its top right (default) or top left corner
 - Reorder by dragging: on (default) or off. Off returns the cards to the desktop's order
@@ -194,6 +203,9 @@ omarchy-shell expose hotCorners                  # JSON: every corner's action
 omarchy-shell expose hotCornerPosition top-left  # older form: that corner opens all windows, alone
 omarchy-shell expose hotCornerAllDisplays off    # off: outermost display (default) | on: every display
 omarchy-shell expose hotCornerIgnoreFullscreen off  # on: corners rest over fullscreen windows
+omarchy-shell expose gesture 4-pinch apps       # 3- or 4- with up, down, pinch, spread; actions as for corners
+omarchy-shell expose gestureCommand 3-up "omarchy-launch-browser"  # the command a Command gesture runs; "" clears it
+omarchy-shell expose gestures                    # JSON: every gesture's action, and whether it is on, free, taken, or failed
 omarchy-shell expose hotCornerDelay 0            # 0-1000 ms of dwell before it fires
 omarchy-shell expose moveCursorToWindow on       # on | off
 omarchy-shell expose initialWorkspaceScope all   # all | current
