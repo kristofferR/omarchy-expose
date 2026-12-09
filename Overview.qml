@@ -641,6 +641,8 @@ Item {
         // Anything else opening the overview takes it from a gesture closing it.
         if (root.gestureTrack && !root.gestureTrack.opening)
             root.releaseGestureTrack();
+        root.rehideSpecial = "";
+        rehideSpecialTimeout.stop();
         // Reopening before the overlay is gone cancels the activation.
         root.pendingActivation = null;
         root.pendingWorkspace = null;
@@ -727,6 +729,15 @@ Item {
         root.animationReplay = replay || null;
         root.hoveredToplevel = null;
         root.clearPreview();
+        // Letting go of the keyboard gives it back to the window that had it.
+        // One on a hidden special workspace brings that workspace back, so a
+        // close that chose nothing hides it again (see onRawEvent).
+        if (root.opened) {
+            root.rehideSpecial = root.pendingActivation || root.pendingWorkspace
+                ? "" : root.hiddenSpecialOf(root.originToplevel);
+            if (root.rehideSpecial)
+                rehideSpecialTimeout.restart();
+        }
         root.opened = false;
         root.dismissNotifyShell = root.dismissNotifyShell || notifyShell;
         if (root.backgroundBlurReleasePhase > 0)
@@ -744,6 +755,29 @@ Item {
         backgroundBlurSession.running = false;
         root.clearOverviewScreen();
         root.finishDismiss();
+    }
+
+    // "special:<name>,<display>" for a window on a special workspace its
+    // display is not showing, as Hyprland's activespecial event names it
+    // when that workspace comes back; "" for any other window.
+    property string rehideSpecial: ""
+    function hiddenSpecialOf(top) {
+        var name = top && top.workspace ? String(top.workspace.name || "") : "";
+        var monitor = top ? top.monitor : null;
+        if (name.indexOf("special:") !== 0 || !monitor || !monitor.lastIpcObject)
+            return "";
+        var shown = monitor.lastIpcObject.specialWorkspace;
+        if (shown && String(shown.name || "") === name)
+            return "";
+        return name + "," + String(monitor.name || "");
+    }
+
+    // Hyprland answers the release at once, so a later return of the
+    // workspace was asked for by someone else.
+    Timer {
+        id: rehideSpecialTimeout
+        interval: 1000
+        onTriggered: root.rehideSpecial = ""
     }
 
     function beginExitMotion() {
@@ -2471,6 +2505,13 @@ Item {
                 if (root.gestureTrack)
                     root.endGestureTrack(root.gestureTrack.slot, false);
                 root.syncGestures();
+            }
+            if (event && event.name === "activespecial" && root.rehideSpecial && String(event.data) === root.rehideSpecial) {
+                var special = root.rehideSpecial.slice("special:".length, root.rehideSpecial.lastIndexOf(","));
+                root.rehideSpecial = "";
+                rehideSpecialTimeout.stop();
+                if (/^[A-Za-z0-9_.-]+$/.test(special))
+                    Hyprland.dispatch("hl.dsp.workspace.toggle_special('" + special + "')");
             }
             if (event && event.name === "custom" && event.data === "expose.window-overview:toggle")
                 root.toggle();
