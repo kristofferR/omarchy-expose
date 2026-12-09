@@ -322,19 +322,16 @@ Item {
         var track = root.gestureTrack;
         if (!track || track.slot !== slot)
             return;
-        root.gestureTrack = null;
-        gestureTrackTimeout.stop();
         // Fingers that rested before lifting were not flicking.
         var velocity = Date.now() - track.time > 100 ? 0 : track.velocity;
+        // Dismissed with the track still set, so the exit knows the fingers
+        // held the overview (see startDismiss).
         if (!Gestures.endsOpen(track.progress, velocity, track.opening, cancelled)) {
-            // An opening given up part way has never settled, so the exit
-            // would not check for a preview to fly home; with none, Glide
-            // fades out whole, as the closing gesture does.
-            if (track.opening && root.glideStyle && root.surfaceMounted && !root.glideAnythingLands())
-                root.glideFading = true;
             root.dismiss();
             return;
         }
+        root.gestureTrack = null;
+        gestureTrackTimeout.stop();
         // An opening still on its way to the screen animates in by itself.
         if (root.opened && root.surfaceMounted && !root.glideGateActive)
             root.animateMotionTo(1);
@@ -641,8 +638,7 @@ Item {
         // Anything else opening the overview takes it from a gesture closing it.
         if (root.gestureTrack && !root.gestureTrack.opening)
             root.releaseGestureTrack();
-        root.rehideSpecial = "";
-        rehideSpecialTimeout.stop();
+        root.clearSpecialRehide();
         // Reopening before the overlay is gone cancels the activation.
         root.pendingActivation = null;
         root.pendingWorkspace = null;
@@ -714,6 +710,9 @@ Item {
 
     function startDismiss(notifyShell, replay) {
         root.stopGlideGate();
+        // However it closes, an overview the fingers held part way has never
+        // settled; see beginExitMotion.
+        var followed = !!root.gestureTrack;
         root.gestureTrack = null;
         gestureTrackTimeout.stop();
         if (root.opened && !root.closingWorkspaces) {
@@ -733,10 +732,10 @@ Item {
         // One on a hidden special workspace brings that workspace back, so a
         // close that chose nothing hides it again (see onRawEvent).
         if (root.opened) {
-            root.rehideSpecial = root.pendingActivation || root.pendingWorkspace
-                ? "" : root.hiddenSpecialOf(root.originToplevel);
-            if (root.rehideSpecial)
-                rehideSpecialTimeout.restart();
+            root.specialRehide = root.pendingActivation || root.pendingWorkspace
+                ? null : root.hiddenSpecialOf(root.originToplevel);
+            if (root.specialRehide)
+                specialRehideTimeout.restart();
         }
         root.opened = false;
         root.dismissNotifyShell = root.dismissNotifyShell || notifyShell;
@@ -744,7 +743,7 @@ Item {
             return;
         if (root.surfaceMounted) {
             if (!root.awaitingFloatingActivation)
-                root.beginExitMotion();
+                root.beginExitMotion(followed);
             return;
         }
         overviewMotionAnimation.stop();
@@ -757,31 +756,79 @@ Item {
         root.finishDismiss();
     }
 
-    // "special:<name>,<display>" for a window on a special workspace its
-    // display is not showing, as Hyprland's activespecial event names it
-    // when that workspace comes back; "" for any other window.
-    property string rehideSpecial: ""
+    // The special workspace each display shows, by display name, as
+    // Hyprland's activespecial events report it; "" for none. Kept from the
+    // events rather than read from the last refresh, which a keybind pressed
+    // while the overview is open leaves out of date.
+    property var shownSpecials: ({})
+    function specialShownOn(monitor) {
+        var name = String(monitor.name || "");
+        if (root.shownSpecials.hasOwnProperty(name))
+            return root.shownSpecials[name];
+        var shown = monitor.lastIpcObject ? monitor.lastIpcObject.specialWorkspace : null;
+        return shown ? String(shown.name || "") : "";
+    }
+
+    // A special workspace to hide again once Hyprland brings it back:
+    // { name, monitor, address, focused }, or null.
+    property var specialRehide: null
     function hiddenSpecialOf(top) {
         var name = top && top.workspace ? String(top.workspace.name || "") : "";
         var monitor = top ? top.monitor : null;
-        if (name.indexOf("special:") !== 0 || !monitor || !monitor.lastIpcObject)
-            return "";
-        var shown = monitor.lastIpcObject.specialWorkspace;
-        if (shown && String(shown.name || "") === name)
-            return "";
-        return name + "," + String(monitor.name || "");
+        var address = top ? String(top.address || "").replace(/^0x/, "") : "";
+        if (name.indexOf("special:") !== 0 || !monitor || !address || root.specialShownOn(monitor) === name)
+            return null;
+        return { name: name, monitor: String(monitor.name || ""), address: address, focused: false };
     }
 
-    // Hyprland answers the release at once, so a later return of the
-    // workspace was asked for by someone else.
+    // Hyprland hands the keyboard back, and with it the special workspace,
+    // within a frame or two. Only that return counts: one asked for later,
+    // by a key or a command, is left alone.
+    function handleSpecialRehideEvent(event) {
+        var rehide = root.specialRehide;
+        if (event.name === "activewindowv2") {
+            var address = String(event.data || "").replace(/^0x/, "");
+            // Empty while the overlay holds the keyboard.
+            if (!rehide || !address)
+                return;
+            if (address === rehide.address)
+                rehide.focused = true;
+            else
+                root.clearSpecialRehide();
+            return;
+        }
+        var data = String(event.data || "");
+        var comma = data.lastIndexOf(",");
+        var shown = data.slice(0, comma);
+        var monitor = data.slice(comma + 1);
+        var next = Object.assign({}, root.shownSpecials);
+        next[monitor] = shown;
+        root.shownSpecials = next;
+        if (!rehide || monitor !== rehide.monitor)
+            return;
+        root.clearSpecialRehide();
+        var lua = root.luaMonitorName(monitor);
+        if (rehide.focused && shown === rehide.name && lua)
+            Hyprland.dispatch("(function() local m = hl.get_monitor('" + lua + "'); "
+                + "if m then m:set_special_workspace(nil) end end)");
+    }
+
+    function clearSpecialRehide() {
+        root.specialRehide = null;
+        specialRehideTimeout.stop();
+    }
+
     Timer {
-        id: rehideSpecialTimeout
-        interval: 1000
-        onTriggered: root.rehideSpecial = ""
+        id: specialRehideTimeout
+        interval: 500
+        onTriggered: root.specialRehide = null
     }
 
-    function beginExitMotion() {
-        if (root.glideStyle && root.motionSettled && !root.glideAnythingLands())
+    // A closing with no window to fly home fades out whole. An overview the
+    // fingers held part way (`followed`) never settled, and has no flight
+    // under way to keep.
+    function beginExitMotion(followed) {
+        if (root.glideStyle && (root.motionSettled || followed) && !root.glideAnythingLands())
             root.glideFading = true;
         root.animateMotionTo(0);
     }
@@ -2506,13 +2553,8 @@ Item {
                     root.endGestureTrack(root.gestureTrack.slot, false);
                 root.syncGestures();
             }
-            if (event && event.name === "activespecial" && root.rehideSpecial && String(event.data) === root.rehideSpecial) {
-                var special = root.rehideSpecial.slice("special:".length, root.rehideSpecial.lastIndexOf(","));
-                root.rehideSpecial = "";
-                rehideSpecialTimeout.stop();
-                if (/^[A-Za-z0-9_.-]+$/.test(special))
-                    Hyprland.dispatch("hl.dsp.workspace.toggle_special('" + special + "')");
-            }
+            if (event && (event.name === "activespecial" || event.name === "activewindowv2"))
+                root.handleSpecialRehideEvent(event);
             if (event && event.name === "custom" && event.data === "expose.window-overview:toggle")
                 root.toggle();
             if (event && event.name === "custom" && String(event.data).indexOf(Gestures.eventPrefix) === 0)
