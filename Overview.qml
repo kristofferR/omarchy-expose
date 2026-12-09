@@ -3168,6 +3168,11 @@ Item {
 
                     RowLayout {
                         Layout.alignment: Qt.AlignHCenter
+                        // On a narrow display the hints give way, so the
+                        // Settings link always fits. Not filling keeps the
+                        // row centered when there is room.
+                        Layout.fillWidth: false
+                        Layout.maximumWidth: overviewColumn.width
                         spacing: Style.spacing.xl
                         visible: root.showFooter && overviewWindow.acceptsKeyboard
                         opacity: root.glideChrome
@@ -3176,6 +3181,9 @@ Item {
                         layer.effect: BackdropShadow {}
 
                         Text {
+                            Layout.fillWidth: true
+                            Layout.maximumWidth: implicitWidth
+                            elide: Text.ElideRight
                             text: root.workspaceStrip
                                 ? root.strings.t("overview.hintsWithWorkspaces")
                                 : root.strings.t("overview.hints")
