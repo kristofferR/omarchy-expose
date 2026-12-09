@@ -85,29 +85,28 @@ function followsFingers(action) {
     return action === "all-windows" || action === "app-windows";
 }
 
-// "<slot>:<rest>" as { slot, rest }, or null for anything else.
+// "<slot>:<value>:<time>" as { slot, value, time }, or null for anything else.
 function splitEvent(text) {
-    var value = String(text);
-    var colon = value.indexOf(":");
-    if (colon < 0 || !isSlot(value.slice(0, colon)))
+    var fields = String(text).split(":");
+    if (fields.length !== 3 || !isSlot(fields[0]) || !/^\d+$/.test(fields[2]))
         return null;
-    return { slot: value.slice(0, colon), rest: value.slice(colon + 1) };
+    return { slot: fields[0], value: fields[1], time: Number(fields[2]) };
 }
 
-// An update event's data after its prefix, as { slot, distance }. A
+// An update event's data after its prefix, as { slot, distance, time }. A
 // compositor in a comma locale may write the decimal point as a comma.
 function parseUpdate(text) {
     var parts = splitEvent(text);
     if (!parts)
         return null;
-    var distance = Number(parts.rest.replace(",", "."));
-    return isFinite(distance) ? { slot: parts.slot, distance: distance } : null;
+    var distance = parts.value === "" ? NaN : Number(parts.value.replace(",", "."));
+    return isFinite(distance) ? { slot: parts.slot, distance: distance, time: parts.time } : null;
 }
 
-// An end event's data after its prefix, as { slot, cancelled }.
+// An end event's data after its prefix, as { slot, cancelled, time }.
 function parseEnd(text) {
     var parts = splitEvent(text);
-    return parts ? { slot: parts.slot, cancelled: parts.rest === "1" } : null;
+    return parts ? { slot: parts.slot, cancelled: parts.value === "1", time: parts.time } : null;
 }
 
 // How far along the opening animation the fingers stand, 0 to 1, given how

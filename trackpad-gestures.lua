@@ -16,16 +16,18 @@
 -- A registered gesture tells Exposé it was recognized, and one registered to
 -- follow also how the fingers move, as custom events:
 --
---   expose.window-overview:gesture:<slot>                    recognized
---   expose.window-overview:gesture-update:<slot>:<distance>  fingers moved
---   expose.window-overview:gesture-end:<slot>:<0|1>          lifted (1: cancelled)
+--   expose.window-overview:gesture:<slot>                           recognized
+--   expose.window-overview:gesture-update:<slot>:<distance>:<time>  fingers moved
+--   expose.window-overview:gesture-end:<slot>:<0|1>:<time>          lifted (1: cancelled)
 --
 -- Updates come at the trackpad's rate to every Hyprland listener, so only
 -- gestures the overview follows send them.
 --
 -- The distance is how far the fingers have travelled the gesture's way since
 -- it started, negative once they go back past where they began, so the
--- overview can follow them as Hyprland's workspace swipe does.
+-- overview can follow them as Hyprland's workspace swipe does. The time is when
+-- they did it, in milliseconds by Hyprland's clock: the shell can hear of
+-- several movements at once, so it cannot tell their speed by its own.
 
 -- Hyprland's own measure for pinches (ITrackpadGesture.cpp), so a pinch
 -- travels about as far as a swipe.
@@ -54,7 +56,7 @@ return function(slot, fingers, direction, mode)
     local function moved(event)
       local amount, absolute = travel(direction, event)
       distance = absolute and amount or distance + amount
-      send("-update:", string.format(":%.1f", distance))
+      send("-update:", string.format(":%.1f:%d", distance, event.time_ms))
     end
     local follow = mode == "follow"
     gesture.action = {
@@ -70,7 +72,7 @@ return function(slot, fingers, direction, mode)
         if event then moved(event) end
       end
       gesture.action.finish = function(event)
-        send("-end:", (event and event.cancelled) and ":1" or ":0")
+        send("-end:", string.format(":%d:%d", event.cancelled and 1 or 0, event.time_ms))
       end
     end
     hl.gesture(gesture)

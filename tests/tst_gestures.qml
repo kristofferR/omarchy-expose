@@ -31,12 +31,15 @@ TestCase {
     }
 
     function test_updateAndEndEventsParse() {
-        compare(Gestures.parseUpdate("3-up:120.5"), { slot: "3-up", distance: 120.5 });
-        compare(Gestures.parseUpdate("4-pinch:-12,5"), { slot: "4-pinch", distance: -12.5 });
-        compare(Gestures.parseUpdate("9-up:1"), null);
-        compare(Gestures.parseUpdate("3-up:x"), null);
-        compare(Gestures.parseEnd("3-down:1"), { slot: "3-down", cancelled: true });
-        compare(Gestures.parseEnd("3-down:0"), { slot: "3-down", cancelled: false });
+        compare(Gestures.parseUpdate("3-up:120.5:9000"), { slot: "3-up", distance: 120.5, time: 9000 });
+        compare(Gestures.parseUpdate("4-pinch:-12,5:0"), { slot: "4-pinch", distance: -12.5, time: 0 });
+        compare(Gestures.parseUpdate("9-up:1:9000"), null);
+        compare(Gestures.parseUpdate("3-up:x:9000"), null);
+        compare(Gestures.parseUpdate("3-up::9000"), null);
+        compare(Gestures.parseUpdate("3-up:1"), null);
+        compare(Gestures.parseUpdate("3-up:1:x"), null);
+        compare(Gestures.parseEnd("3-down:1:9000"), { slot: "3-down", cancelled: true, time: 9000 });
+        compare(Gestures.parseEnd("3-down:0:9000"), { slot: "3-down", cancelled: false, time: 9000 });
         compare(Gestures.parseEnd("nonsense"), null);
     }
 

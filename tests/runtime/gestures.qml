@@ -112,8 +112,26 @@ Item {
             verifyClosed();
         }
 
-        // Far enough apart that no movement counts as a flick.
-        function rest() { wait(120); }
+        // When the fingers moved by Hyprland's clock, which runs apart from
+        // when the shell hears of it: movements with no wait between them
+        // arrive in one burst, as they do while the surface is prepared.
+        property int clock: 1000
+
+        function move(slot, distance, after) {
+            clock += after === undefined ? 10 : after;
+            root.updateGestureTrack(slot, distance, clock);
+        }
+
+        function lift(slot, cancelled) {
+            clock += 5;
+            root.endGestureTrack(slot, cancelled, clock);
+        }
+
+        // Long enough that what came before does not count as a flick.
+        function rest() {
+            clock += 300;
+            wait(20);
+        }
 
         function openSettled() {
             root.openOverview("all-windows");
@@ -141,25 +159,25 @@ Item {
         function test_openingFollowsTheFingersBothWays() {
             root.runGesture("3-up");
             tryCompare(root, "opened", true);
-            root.updateGestureTrack("3-up", 120);
+            move("3-up", 120);
             fuzzyCompare(root.motionProgress, 0.4, 0.001);
-            root.updateGestureTrack("3-up", 60);
+            move("3-up", 60);
             fuzzyCompare(root.motionProgress, 0.2, 0.001);
             rest();
             // Resting fingers hold it there.
             fuzzyCompare(root.motionProgress, 0.2, 0.001);
-            root.updateGestureTrack("3-up", 210);
+            move("3-up", 210);
             rest();
-            root.endGestureTrack("3-up", false);
+            lift("3-up", false);
             verifyOpen();
         }
 
         function test_shortOpeningGoesBack() {
             root.runGesture("3-up");
             tryCompare(root, "opened", true);
-            root.updateGestureTrack("3-up", 90);
+            move("3-up", 90);
             rest();
-            root.endGestureTrack("3-up", false);
+            lift("3-up", false);
             compare(root.opened, false);
             verifyClosed();
         }
@@ -174,10 +192,10 @@ Item {
 
         function test_liftBeforeTheSurfaceOpens(data) {
             root.runGesture("3-up");
-            root.updateGestureTrack("3-up", data.distance);
+            move("3-up", data.distance);
             compare(root.opened, false);
             compare(root.motionProgress, 0);
-            root.endGestureTrack("3-up", false);
+            lift("3-up", false);
             if (data.opens)
                 verifyOpen();
             else
@@ -195,10 +213,10 @@ Item {
         function test_liftBeforeTheBlurIsReady(data) {
             root.desktopBackgroundBlur = 8;
             root.runGesture("3-up");
-            root.updateGestureTrack("3-up", data.distance);
+            move("3-up", data.distance);
             rest();
             compare(root.surfaceMounted, false);
-            root.endGestureTrack("3-up", false);
+            lift("3-up", false);
             compare(root.openingPending, data.opens);
             root.backgroundBlurPrimed = true;
             root.prepareOpenSurface();
@@ -217,46 +235,44 @@ Item {
             root.glideCapturesWaiting = 1;
             root.runGesture("3-up");
             tryCompare(root, "glideGateActive", true);
-            root.updateGestureTrack("3-up", 150);
+            move("3-up", 150);
             compare(root.motionProgress, 0);
             root.glideCapturesWaiting = 0;
             tryCompare(root, "glideGateActive", false);
             fuzzyCompare(root.motionProgress, 0.5, 0.001);
-            root.updateGestureTrack("3-up", 240);
+            move("3-up", 240);
             rest();
-            root.endGestureTrack("3-up", false);
+            lift("3-up", false);
             verifyOpen();
         }
 
         function test_closingFollowsTheFingersAndDismisses() {
             openSettled();
             root.runGesture("3-down");
-            root.updateGestureTrack("3-down", 210);
+            move("3-down", 210);
             fuzzyCompare(root.motionProgress, 0.3, 0.001);
             compare(root.opened, true);
             rest();
-            root.endGestureTrack("3-down", false);
+            lift("3-down", false);
             compare(root.opened, false);
             verifyClosed();
         }
 
-        // 30% of the way in a few milliseconds, well over a flick's speed.
+        // 30% of the way in 30 ms, well over a flick's speed.
         function moveFast(slot, from) {
-            for (var step = 0; step <= 3; step++) {
-                root.updateGestureTrack(slot, from + step * 30);
-                wait(5);
-            }
+            for (var step = 0; step <= 3; step++)
+                move(slot, from + step * 30);
         }
 
         function test_flickFinishesShortOfHalfway() {
             root.runGesture("3-up");
             tryCompare(root, "opened", true);
             moveFast("3-up", 0);
-            root.endGestureTrack("3-up", false);
+            lift("3-up", false);
             verifyOpen();
             root.runGesture("3-down");
             moveFast("3-down", 0);
-            root.endGestureTrack("3-down", false);
+            lift("3-down", false);
             verifyClosed();
         }
 
@@ -267,8 +283,8 @@ Item {
             tryCompare(root, "opened", true);
             moveFast("3-up", 0);
             rest();
-            root.updateGestureTrack("3-up", 91);
-            root.endGestureTrack("3-up", false);
+            move("3-up", 91);
+            lift("3-up", false);
             compare(root.opened, false);
             verifyClosed();
 
@@ -276,8 +292,8 @@ Item {
             root.runGesture("3-down");
             moveFast("3-down", 0);
             rest();
-            root.updateGestureTrack("3-down", 91);
-            root.endGestureTrack("3-down", false);
+            move("3-down", 91);
+            lift("3-down", false);
             compare(root.opened, true);
             verifyOpen();
         }
@@ -285,20 +301,69 @@ Item {
         function test_flickAfterAPauseCounts() {
             root.runGesture("3-up");
             tryCompare(root, "opened", true);
-            root.updateGestureTrack("3-up", 20);
+            move("3-up", 20);
             rest();
             moveFast("3-up", 21);
-            root.endGestureTrack("3-up", false);
+            lift("3-up", false);
             verifyOpen();
+        }
+
+        // Half a flick's speed stays that however fast the shell hears of it,
+        // and a flick stays one when the shell hears of it late.
+        function test_speedIsTheFingersNotTheEvents_data() {
+            return [
+                { tag: "slow swipe in a burst", step: 2.25, stall: 0, opens: false },
+                { tag: "flick with a stall", step: 15, stall: 60, opens: true },
+                { tag: "flick with a stall longer than a rest", step: 15, stall: 150, opens: true }
+            ];
+        }
+
+        function test_speedIsTheFingersNotTheEvents(data) {
+            root.runGesture("3-up");
+            tryCompare(root, "opened", true);
+            for (var distance = 0; distance <= 90; distance += data.step) {
+                if (distance === 60)
+                    wait(data.stall);
+                move("3-up", distance);
+            }
+            wait(data.stall);
+            lift("3-up", false);
+            if (data.opens)
+                verifyOpen();
+            else
+                verifyClosed();
+        }
+
+        // Movements with one timestamp count together, none of them lost.
+        function test_movementsWithOneTimestampAddUp() {
+            root.runGesture("3-up");
+            tryCompare(root, "opened", true);
+            [[0, 10], [1, 10], [45, 0], [46, 10], [89, 0], [90, 10]].forEach(function (step) {
+                move("3-up", step[0], step[1]);
+            });
+            lift("3-up", false);
+            verifyOpen();
+        }
+
+        // Hyprland's clock wraps every 49 days.
+        function test_clockStartingOverIsNotAFlick() {
+            root.runGesture("3-up");
+            tryCompare(root, "opened", true);
+            move("3-up", 60);
+            clock = 0;
+            move("3-up", 61);
+            move("3-up", 62);
+            lift("3-up", false);
+            verifyClosed();
         }
 
         // Cancelled however far it got, a closing gesture leaves it open.
         function test_cancelledClosingReopens() {
             openSettled();
             root.runGesture("3-down");
-            root.updateGestureTrack("3-down", 270);
+            move("3-down", 270);
             fuzzyCompare(root.motionProgress, 0.1, 0.001);
-            root.endGestureTrack("3-down", true);
+            lift("3-down", true);
             compare(root.opened, true);
             verifyOpen();
         }
@@ -314,11 +379,11 @@ Item {
         function test_takeoverOutlivesALateLift(data) {
             openSettled();
             root.runGesture("3-down");
-            root.updateGestureTrack("3-down", 240);
+            move("3-down", 240);
             root.openOverview(data.mode, data.apps);
             compare(root.gestureTrack, null);
-            root.updateGestureTrack("3-down", 270);
-            root.endGestureTrack("3-down", false);
+            move("3-down", 270);
+            lift("3-down", false);
             compare(root.opened, true);
             verifyOpen();
         }
@@ -326,10 +391,10 @@ Item {
         function test_dismissalOutlivesALateLift() {
             root.runGesture("3-up");
             tryCompare(root, "opened", true);
-            root.updateGestureTrack("3-up", 200);
+            move("3-up", 200);
             root.dismiss();
-            root.updateGestureTrack("3-up", 290);
-            root.endGestureTrack("3-up", false);
+            move("3-up", 290);
+            lift("3-up", false);
             compare(root.opened, false);
             verifyClosed();
         }

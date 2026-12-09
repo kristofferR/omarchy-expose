@@ -280,33 +280,41 @@ Item {
     }
 
     // The gesture the overview follows while the fingers are down, as
-    // { slot, opening, progress, velocity, time }; see Gestures.js.
+    // { slot, opening, progress, velocity, samples, time, timedProgress }; see
+    // Gestures.js. The time is Hyprland's, of the movement the speed was last
+    // measured at, and timedProgress is where the fingers stood then.
     property var gestureTrack: null
 
     function beginGestureTrack(slot, opening) {
-        root.gestureTrack = { slot: slot, opening: opening, progress: opening ? 0 : 1, velocity: 0, samples: 0, time: 0 };
+        root.gestureTrack = { slot: slot, opening: opening, progress: opening ? 0 : 1, velocity: 0, samples: 0, time: -1, timedProgress: 0 };
         gestureTrackTimeout.restart();
     }
 
-    function updateGestureTrack(slot, distance) {
+    function updateGestureTrack(slot, distance, time) {
         var track = root.gestureTrack;
         if (!track || track.slot !== slot)
             return;
         gestureTrackTimeout.restart();
         var progress = Gestures.progressFor(distance, track.opening);
-        var now = Date.now();
-        var elapsed = now - track.time;
-        if (elapsed > Gestures.restTime)
+        var elapsed = time - track.time;
+        if (track.time < 0 || elapsed < 0) {
+            // Nothing to measure from yet, or Hyprland's clock started over.
+            track.velocity = 0;
             track.samples = 0;
-        if (track.time > 0 && elapsed > 0) {
-            var velocity = (progress - track.progress) * 1000 / elapsed;
+        } else if (elapsed > 0) {
+            var velocity = (progress - track.timedProgress) * 1000 / elapsed;
             // The first sample, and the first after a rest, stands alone;
             // later ones smooth out the jitter.
-            track.velocity = track.samples > 0 ? 0.6 * velocity + 0.4 * track.velocity : velocity;
+            track.velocity = track.samples > 0 && elapsed <= Gestures.restTime
+                ? 0.6 * velocity + 0.4 * track.velocity : velocity;
             track.samples++;
         }
         track.progress = progress;
-        track.time = now;
+        // Movements with one timestamp count toward the next one's speed.
+        if (elapsed !== 0) {
+            track.time = time;
+            track.timedProgress = progress;
+        }
         root.applyGestureTrack();
     }
 
@@ -321,12 +329,14 @@ Item {
         root.motionProgress = Math.min(0.998, track.progress);
     }
 
-    function endGestureTrack(slot, cancelled) {
+    // Without a time, when Hyprland never said the fingers lifted, they count
+    // as resting.
+    function endGestureTrack(slot, cancelled, time) {
         var track = root.gestureTrack;
         if (!track || track.slot !== slot)
             return;
         // Fingers that rested before lifting were not flicking.
-        var velocity = Date.now() - track.time > Gestures.restTime ? 0 : track.velocity;
+        var velocity = time - track.time <= Gestures.restTime ? track.velocity : 0;
         // Dismissed with the track still set, so the exit knows the fingers
         // held the overview (see startDismiss).
         if (!Gestures.endsOpen(track.progress, velocity, track.opening, cancelled)) {
@@ -2489,12 +2499,12 @@ Item {
             if (event && event.name === "custom" && String(event.data).indexOf(Gestures.updatePrefix) === 0) {
                 var update = Gestures.parseUpdate(String(event.data).slice(Gestures.updatePrefix.length));
                 if (update)
-                    root.updateGestureTrack(update.slot, update.distance);
+                    root.updateGestureTrack(update.slot, update.distance, update.time);
             }
             if (event && event.name === "custom" && String(event.data).indexOf(Gestures.endPrefix) === 0) {
                 var end = Gestures.parseEnd(String(event.data).slice(Gestures.endPrefix.length));
                 if (end)
-                    root.endGestureTrack(end.slot, end.cancelled);
+                    root.endGestureTrack(end.slot, end.cancelled, end.time);
             }
             if (event && event.name === "custom" && event.data === "expose.window-overview:activation-ready:" + root.floatingActivationSequence)
                 root.finishFloatingActivation();
