@@ -2,6 +2,8 @@
 -- up at runtime with `hyprctl eval`:
 --
 --   dofile(path)(slot, fingers, direction, "on")     registers it
+--   dofile(path)(slot, fingers, direction, "follow") registers it, reporting
+--                                                    every movement as well
 --   dofile(path)(slot, fingers, direction, "off")    removes it
 --   dofile(path)(slot, fingers, direction, "probe")  registers and removes it,
 --                                                    to learn whether it is free
@@ -11,11 +13,15 @@
 -- scale is how removal finds Exposé's gesture and leaves theirs alone; the
 -- callbacks never read it.
 --
--- A registered gesture tells Exposé three things, as custom events:
+-- A registered gesture tells Exposé it was recognized, and one registered to
+-- follow also how the fingers move, as custom events:
 --
 --   expose.window-overview:gesture:<slot>                    recognized
 --   expose.window-overview:gesture-update:<slot>:<distance>  fingers moved
 --   expose.window-overview:gesture-end:<slot>:<0|1>          lifted (1: cancelled)
+--
+-- Updates come at the trackpad's rate to every Hyprland listener, so only
+-- gestures the overview follows send them.
 --
 -- The distance is how far the fingers have travelled the gesture's way since
 -- it started, negative once they go back past where they began, so the
@@ -50,22 +56,25 @@ return function(slot, fingers, direction, mode)
       distance = absolute and amount or distance + amount
       send("-update:", string.format(":%.1f", distance))
     end
+    local follow = mode == "follow"
     gesture.action = {
       -- Fires once the gesture is recognized, not when the fingers lift.
       start = function(event)
         distance = 0
         send(":")
-        if event then moved(event) end
-      end,
-      update = function(event)
-        if event then moved(event) end
-      end,
-      finish = function(event)
-        send("-end:", (event and event.cancelled) and ":1" or ":0")
+        if follow and event then moved(event) end
       end,
     }
+    if follow then
+      gesture.action.update = function(event)
+        if event then moved(event) end
+      end
+      gesture.action.finish = function(event)
+        send("-end:", (event and event.cancelled) and ":1" or ":0")
+      end
+    end
     hl.gesture(gesture)
-    if mode == "on" then return end
+    if mode == "on" or follow then return end
   end
   gesture.action = "unset"
   hl.gesture(gesture)

@@ -203,11 +203,19 @@ Item {
     }
     property var gestureStates: ({})
     // The slots to register, as text so that only a change to which ones have
-    // an action registers them again; the action itself is read when one
-    // fires. Nothing is registered while the settings are unreadable.
+    // an action, or which follow the fingers, registers them again; the action
+    // itself is read when one fires. Nothing is registered while the settings
+    // are unreadable.
     readonly property string gestureRegistration: pluginSettings.ready
-        ? "ready:" + Gestures.slots.filter(function (slot) { return root.gestureActions[slot] !== "off"; }).join(",")
+        ? "ready:" + Gestures.slots.filter(function (slot) { return root.gestureActions[slot] !== "off"; })
+            .map(function (slot) { return slot + ":" + root.gestureHelperMode(slot); }).join(",")
         : ""
+
+    // "follow" for a slot whose fingers the overview follows, which then
+    // reports every movement; "on" for one that only says it was recognized.
+    function gestureHelperMode(slot) {
+        return root.gestureFollowsFingers && Gestures.followsFingers(root.gestureActions[slot]) ? "follow" : "on";
+    }
     onGestureRegistrationChanged: root.syncGestures()
 
     // One run at a time, each with the latest settings, so quick changes land
@@ -220,7 +228,7 @@ Item {
         }
         gestureSync.command = [root.pluginDir + "/trackpad-gestures"].concat(Gestures.slots.map(function (slot) {
             var wanted = pluginSettings.ready && root.gestureActions[slot] !== "off";
-            return Gestures.helperArgument(slot, wanted ? "on" : "probe");
+            return Gestures.helperArgument(slot, wanted ? root.gestureHelperMode(slot) : "probe");
         }));
         gestureSync.running = true;
     }
@@ -250,8 +258,7 @@ Item {
         var action = root.gestureActions[slot];
         if (!Gestures.isSlot(slot) || action === "off")
             return;
-        root.gestureTrack = null;
-        gestureTrackTimeout.stop();
+        root.releaseGestureTrack();
         if (root.gestureFollowsFingers && Gestures.followsFingers(action) && !Style.reduceMotion) {
             // An overview still animating away reopens on its own curve.
             if (!root.opened && !root.openingPending && !root.surfaceMounted) {
@@ -264,6 +271,7 @@ Item {
                 if (root.glideStyle && !root.glideAnythingLands())
                     root.glideFading = true;
                 root.motionTarget = 0;
+                root.slideMotionDirection = String(root.slideDirection["out"]);
                 root.motionEpoch++;
                 return;
             }
@@ -276,7 +284,7 @@ Item {
     property var gestureTrack: null
 
     function beginGestureTrack(slot, opening) {
-        root.gestureTrack = { slot: slot, opening: opening, progress: opening ? 0 : 1, velocity: 0, time: 0 };
+        root.gestureTrack = { slot: slot, opening: opening, progress: opening ? 0 : 1, velocity: 0, samples: 0, time: 0 };
         gestureTrackTimeout.restart();
     }
 
@@ -290,7 +298,9 @@ Item {
         var elapsed = now - track.time;
         if (track.time > 0 && elapsed > 0) {
             var velocity = (progress - track.progress) * 1000 / elapsed;
-            track.velocity = 0.6 * velocity + 0.4 * track.velocity;
+            // The first sample stands alone; later ones smooth out the jitter.
+            track.velocity = track.samples > 0 ? 0.6 * velocity + 0.4 * track.velocity : velocity;
+            track.samples++;
         }
         track.progress = progress;
         track.time = now;
@@ -325,11 +335,26 @@ Item {
             root.animateMotionTo(1);
     }
 
-    // Finishes a gesture whose end Hyprland never sent, such as one cut short
-    // by a config reload, so the overview is not left halfway.
+    // Stops following a gesture without finishing it the fingers' way: when
+    // something else takes over the overview, it settles back open from
+    // wherever the fingers left it. An opening still on its way to the
+    // screen animates in by itself.
+    function releaseGestureTrack() {
+        if (!root.gestureTrack)
+            return;
+        root.gestureTrack = null;
+        gestureTrackTimeout.stop();
+        if (root.opened && root.surfaceMounted && !root.glideGateActive)
+            root.animateMotionTo(1);
+    }
+
+    // Finishes a gesture whose end Hyprland never sent, so the overview is not
+    // left halfway. Resting fingers send nothing, so this waits far longer
+    // than anyone pauses mid-swipe; a config reload, which drops the end too,
+    // finishes the gesture at once (see onRawEvent).
     Timer {
         id: gestureTrackTimeout
-        interval: 1500
+        interval: 30000
         onTriggered: {
             if (root.gestureTrack)
                 root.endGestureTrack(root.gestureTrack.slot, false);
@@ -609,10 +634,8 @@ Item {
         // restart the active window is not known yet; focus history may be.
         root.originToplevel = Hyprland.activeToplevel || WindowModel.mostRecent(root.allToplevels);
         // Anything else opening the overview takes it from a gesture closing it.
-        if (root.gestureTrack && !root.gestureTrack.opening) {
-            root.gestureTrack = null;
-            gestureTrackTimeout.stop();
-        }
+        if (root.gestureTrack && !root.gestureTrack.opening)
+            root.releaseGestureTrack();
         // Reopening before the overlay is gone cancels the activation.
         root.pendingActivation = null;
         root.pendingWorkspace = null;
@@ -811,6 +834,7 @@ Item {
     }
 
     function switchOverviewMode(mode, appIds) {
+        root.releaseGestureTrack();
         root.animationReplay = null;
         root.appKeys = root.appKeysFor(mode, appIds);
         root.filterText = "";
@@ -1194,6 +1218,7 @@ Item {
 
     // Opens on the first page, or on the page given.
     function openSettings(categoryIndex) {
+        root.releaseGestureTrack();
         // A closing overview opens again too, rather than leaving Settings
         // open on nothing.
         if (!root.opened && !root.openingPending)
@@ -2436,7 +2461,10 @@ Item {
             if (event && event.name === "configreloaded") {
                 compositorBorders.refresh();
                 root.installLayerRule();
-                // A reload clears every gesture.
+                // A reload clears every gesture, and with it the end of one
+                // the fingers are still making.
+                if (root.gestureTrack)
+                    root.endGestureTrack(root.gestureTrack.slot, false);
                 root.syncGestures();
             }
             if (event && event.name === "custom" && event.data === "expose.window-overview:toggle")
