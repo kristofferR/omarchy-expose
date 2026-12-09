@@ -90,6 +90,8 @@
   "settings.enableHotCorners": "Activar esquinas activas",
   "settings.enableHotCorners.description": "Lleva el puntero a una esquina para ejecutar su acción.",
   "settings.footerKeysHint": "1–6 categoría   Tab controles",
+  "settings.gestureFollowsFingers": "Los gestos siguen los dedos",
+  "settings.gestureFollowsFingers.description": "Al deslizar o pellizcar para abrir o cerrar la vista general, las ventanas se mueven con tus dedos, y al levantarlos la animación termina en la dirección en que iban. Desactivado, el gesto reproduce toda la animación en cuanto se reconoce.",
   "settings.gestures": "Gestos del panel táctil",
   "settings.gestures.description": "Desliza o pellizca en el panel táctil para ejecutar una acción, como hace una esquina. El mismo gesto vuelve a cerrar Exposé. Los gestos que Omarchy o tu configuración de Hyprland ya usan aparecen como En uso.",
   "settings.gestures.fourFingerPinch": "Pellizcar con cuatro dedos",

@@ -137,7 +137,7 @@ Settings saved by older versions keep working: the one corner chosen there opens
 
 ## Trackpad gestures
 
-Under **Settings → Corners & gestures**, a grid gives swipe up, swipe down, pinch, and spread on three and on four fingers an action each, from the same list as the corners. Four-finger swipe up opens All windows and four-finger swipe down App windows; the rest are off. A gesture starts its action as soon as Hyprland recognizes it, without waiting for your fingers to lift, and works like a corner: the same gesture closes Exposé again.
+Under **Settings → Corners & gestures**, a grid gives swipe up, swipe down, pinch, and spread on three and on four fingers an action each, from the same list as the corners. Four-finger swipe up opens All windows and four-finger swipe down App windows; the rest are off. A gesture starts its action as soon as Hyprland recognizes it, without waiting for your fingers to lift, and works like a corner: the same gesture closes Exposé again. A gesture set to All windows or App windows follows your fingers, as Mission Control does: the windows move as far as you swipe or pinch, and lifting your fingers finishes the animation the way they were going, or goes back if you swiped less than halfway without a flick. With Omarchy's animations off, it opens and closes at once. Turn this off under **Motion → Gestures follow fingers** to have a gesture play the whole animation as soon as it is recognized.
 
 Exposé registers its gestures with Hyprland itself, and again after every `hyprctl reload`, so `input.lua` needs nothing for them. A gesture your Hyprland config or Omarchy already uses comes first and shows as **In use** in the grid. Omarchy's own gestures take every three-finger swipe and four-finger swipes left, right, and down, so with them on, four-finger swipe down stays Omarchy's fullscreen. Swipes left and right stay with workspaces.
 
@@ -162,6 +162,7 @@ Open **Settings** from the footer while the overview is open. It is fully keyboa
 - Hot corners on/off, an action for each corner from a list (All windows, App windows, Desktop, Notifications, Apps, Screensaver, Lock screen, Command, or Off; top left opens all windows by default), a command for each Command corner, All displays (off by default), Ignore fullscreen windows (off by default), and activation delay (0–1000 ms of pointer dwell before it fires; 0 is instant)
 - Trackpad gestures: an action from the same list for swipe up, swipe down, pinch, and spread on three and four fingers (four-finger swipe up opens all windows and swipe down the app's windows by default), and a command for each Command gesture
 - Move cursor to the activated window on/off
+- Gestures follow fingers on (default) or off: a gesture that opens or closes the overview moves the windows with your fingers, or plays the whole animation at once
 - Minimize unselected floats (off by default). When you select a tiled window, the floating windows on its workspace are minimized to the dock. Pinned windows and other windows of the selected app stay. It does nothing while the dock is off, since only the dock brings minimized windows back
 - Close button: off (default) or on, a ✕ on the window under the pointer that closes it, in its top right (default) or top left corner
 - Reorder by dragging: on (default) or off. Off returns the cards to the desktop's order
@@ -209,6 +210,7 @@ omarchy-shell expose gestureCommand 3-up "omarchy-launch-browser"  # the command
 omarchy-shell expose gestures                    # JSON: every gesture's action, and whether it is on, free, taken, or failed
 omarchy-shell expose hotCornerDelay 0            # 0-1000 ms of dwell before it fires
 omarchy-shell expose moveCursorToWindow on       # on | off
+omarchy-shell expose gestureFollowsFingers on    # on | off
 omarchy-shell expose minimizeFloatingOnTiledActivation on # on | off
 omarchy-shell expose initialWorkspaceScope all   # all | current
 omarchy-shell expose workspaceLabelStyle full    # full | slot
