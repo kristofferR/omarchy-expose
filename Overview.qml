@@ -688,9 +688,13 @@ Item {
             return;
         root.clearSpecialRehide();
         var lua = root.luaMonitorName(monitor);
+        // Hyprland may have moved on since it sent the event, so it checks
+        // that this is still the workspace shown as it hides it.
         if (rehide.focused && shown === rehide.name && lua)
             Hyprland.dispatch("(function() local m = hl.get_monitor('" + lua + "'); "
-                + "if m then m:set_special_workspace(nil) end end)");
+                + "local shown = m and m.active_special_workspace; "
+                + "if shown and shown.name == " + root.luaString(rehide.name)
+                + " then m:set_special_workspace(nil) end end)");
     }
 
     function clearSpecialRehide() {
@@ -1567,6 +1571,11 @@ Item {
             + "; hl.dispatch(hl.dsp.window.move({ workspace = 'special:minimized', follow = false, window = window }))"
             + " end end end end";
         Hyprland.dispatch("(function() " + prepare + " end)");
+    }
+
+    // Any text as a Lua string, such as a workspace name, which can hold quotes.
+    function luaString(text) {
+        return "'" + String(text).replace(/[\\']/g, "\\$&").replace(/\n/g, "\\n").replace(/\r/g, "\\r") + "'";
     }
 
     // A connector name that is safe to put in a Lua string.

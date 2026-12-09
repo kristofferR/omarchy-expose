@@ -94,6 +94,22 @@ Item {
             compare(Hyprland.dispatched.length, 1);
         }
 
+        // Another one may be showing by the time Hyprland runs the command.
+        function test_hyprlandChecksItIsStillShown_data() {
+            return [
+                { tag: "plain", name: "special:term", lua: "shown.name == 'special:term' then" },
+                { tag: "quotes", name: "special:it's a \\ one", lua: "shown.name == 'special:it\\'s a \\\\ one' then" }
+            ];
+        }
+
+        function test_hyprlandChecksItIsStillShown(data) {
+            closeFrom(data.name, "");
+            focused("aaa1");
+            shows(data.name + ",DP-1");
+            compare(Hyprland.dispatched.length, 1);
+            verify(Hyprland.dispatched[0].indexOf(data.lua) !== -1, Hyprland.dispatched[0]);
+        }
+
         function test_onlyAHiddenSpecialWorkspaceCounts_data() {
             return [
                 { tag: "ordinary workspace", workspace: "3", shown: "" },

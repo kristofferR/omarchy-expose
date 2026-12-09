@@ -19,7 +19,7 @@ extract() {
 for property in shownSpecials specialRehide; do
   extract "$property" "/^    property var $property: /p"
 done
-for function in open startDismiss specialShownOn hiddenSpecialOf handleSpecialRehideEvent clearSpecialRehide luaMonitorName; do
+for function in open startDismiss specialShownOn hiddenSpecialOf handleSpecialRehideEvent clearSpecialRehide luaString luaMonitorName; do
   extract "$function()" "/^    function $function(/,/^    }\$/p"
 done
 extract specialRehideTimeout '/^    Timer {$/{N;/id: specialRehideTimeout$/{:a;N;/\n    }$/!ba;p}}'
