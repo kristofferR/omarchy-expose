@@ -25,8 +25,20 @@ function appKeyFor(toplevel, ipc) {
     return appIdFor(toplevel, ipc).toLowerCase();
 }
 
-function matchesApp(toplevel, appKey, ipc) {
-    return Boolean(appKey) && appKeyFor(toplevel, ipc) === String(appKey);
+// App keys from app ids separated by commas, such as "org.gnome.Nautilus,
+// thunar", in order and without repeats.
+function appKeysFrom(appIds) {
+    var keys = [];
+    String(appIds || "").split(",").forEach(function (appId) {
+        var key = appId.trim().toLowerCase();
+        if (key && keys.indexOf(key) === -1)
+            keys.push(key);
+    });
+    return keys;
+}
+
+function matchesApp(toplevel, appKeys, ipc) {
+    return appKeys.indexOf(appKeyFor(toplevel, ipc)) !== -1;
 }
 
 function addressFor(toplevel) {
@@ -78,6 +90,20 @@ var MINIMIZED_WORKSPACE = "special:minimized";
 function isMinimized(toplevel) {
     var workspace = toplevel && toplevel.workspace ? toplevel.workspace : null;
     return Boolean(workspace) && String(workspace.name || "") === MINIMIZED_WORKSPACE;
+}
+
+// The id of the workspace a window minimized to the dock left, from the tag
+// Omarchy's minimize command gives it, or 0 when that is not known.
+function minimizedFromId(toplevel, ipc) {
+    if (!isMinimized(toplevel))
+        return 0;
+    var tags = ipcFor(toplevel, ipc).tags || [];
+    for (var index = 0; index < tags.length; index++) {
+        var match = /^omarchy-minimized-from-([1-9]\d*)$/.exec(String(tags[index]));
+        if (match)
+            return Number(match[1]);
+    }
+    return 0;
 }
 
 // The scratchpad or another special workspace, other than the dock's.
@@ -161,12 +187,16 @@ function isPinned(toplevel, ipc) {
     return ipcFor(toplevel, ipc).pinned === true;
 }
 
+// A window minimized to the dock still belongs to the workspace it left.
 function isOnWorkspace(toplevel, workspace, ipc) {
     var toplevelWorkspace = toplevel && toplevel.workspace ? toplevel.workspace : null;
     if (!toplevelWorkspace || !workspace)
         return false;
     if (isPinned(toplevel, ipc) || toplevelWorkspace === workspace)
         return true;
+    var minimizedFrom = minimizedFromId(toplevel, ipc);
+    if (minimizedFrom)
+        return minimizedFrom === Number(workspace.id);
 
     var toplevelId = Number(toplevelWorkspace.id);
     var workspaceId = Number(workspace.id);

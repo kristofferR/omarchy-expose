@@ -243,9 +243,36 @@ TestCase {
         var terminal = createToplevel({ wayland: { appId: "foot" }, title: "chromium docs" });
         var webapp = createToplevel({ wayland: { appId: "chrome-chatgpt.com__-Default" } });
         compare(WindowModel.appKeyFor(browser), "chromium");
-        verify(WindowModel.matchesApp(browser, "chromium"));
-        verify(!WindowModel.matchesApp(terminal, "chromium"));
-        verify(!WindowModel.matchesApp(webapp, "chrome"));
-        verify(!WindowModel.matchesApp(browser, ""));
+        verify(WindowModel.matchesApp(browser, ["chromium"]));
+        verify(!WindowModel.matchesApp(terminal, ["chromium"]));
+        verify(!WindowModel.matchesApp(webapp, ["chrome"]));
+        verify(!WindowModel.matchesApp(browser, []));
+        verify(WindowModel.matchesApp(terminal, ["chromium", "foot"]));
+    }
+
+    function test_readsAppKeysFromCommaSeparatedIds() {
+        compare(WindowModel.appKeysFrom(" org.gnome.Nautilus, Thunar ,,thunar"), ["org.gnome.nautilus", "thunar"]);
+        compare(WindowModel.appKeysFrom(" , "), []);
+        compare(WindowModel.appKeysFrom(undefined), []);
+    }
+
+    // Omarchy tags a window it minimizes with the workspace it left.
+    function test_minimizedWindowBelongsToTheWorkspaceItLeft() {
+        var toplevel = createToplevel({
+            workspace: { id: -98, name: "special:minimized" },
+            lastIpcObject: { tags: ["omarchy-titlebar*", "omarchy-minimized-from-3"] }
+        });
+        compare(WindowModel.minimizedFromId(toplevel), 3);
+        verify(WindowModel.isOnWorkspace(toplevel, { id: 3, name: "3" }));
+        verify(!WindowModel.isOnWorkspace(toplevel, { id: 2, name: "2" }));
+        toplevel.lastIpcObject = ({ tags: [] });
+        compare(WindowModel.minimizedFromId(toplevel), 0);
+        verify(!WindowModel.isOnWorkspace(toplevel, { id: 3, name: "3" }));
+        // Only a window still on the dock's workspace counts as minimized.
+        toplevel.lastIpcObject = ({ tags: ["omarchy-minimized-from-3"] });
+        toplevel.workspace = ({ id: 2, name: "2" });
+        compare(WindowModel.minimizedFromId(toplevel), 0);
+        verify(!WindowModel.isOnWorkspace(toplevel, { id: 3, name: "3" }));
+        toplevel.destroy();
     }
 }
