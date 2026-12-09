@@ -1,15 +1,15 @@
--- Checks workspace-gesture.lua against a model of Hyprland's gesture table and
--- the installed Omarchy's default gestures. The model follows Hyprland 0.57
--- (TrackpadGestures.cpp): a swipe runs the first gesture that matches it, a new
--- gesture is refused when an earlier one on its axis shadows it, and removing a
--- gesture that is not there is an error.
+-- Checks workspace-gesture.lua and trackpad-gestures.lua against a model of
+-- Hyprland's gesture table and the installed Omarchy's default gestures. The
+-- model follows Hyprland 0.57 (TrackpadGestures.cpp): a swipe runs the first
+-- gesture that matches it, a new gesture is refused when an earlier one on its
+-- axis shadows it, and removing a gesture that is not there is an error.
 --
--- Usage: lua tests/check-workspace-gesture.lua [omarchy-dir]
+-- Usage: lua tests/check-gestures.lua [omarchy-dir]
 
 local root = arg[0]:match("^(.*)/tests/[^/]+$") or "."
 local omarchy_gestures = (arg[1] or "/usr/share/omarchy") .. "/default/hypr/gestures.lua"
 local namespace = "expose-window-overview"
-local axis_of = { left = "horizontal", right = "horizontal", up = "vertical", down = "vertical" }
+local axis_of = { left = "horizontal", right = "horizontal", up = "vertical", down = "vertical", pinchin = "pinch", pinchout = "pinch" }
 
 local function hyprland(open_layers)
   local state = { gestures = {}, errors = {}, dispatched = {}, handlers = {}, layers = open_layers or 0 }
@@ -18,6 +18,7 @@ local function hyprland(open_layers)
   function hl.dsp.focus(target) return "focus " .. tostring(target.workspace) end
   function hl.dsp.window.move(target) return "move " .. tostring(target.workspace) end
   function hl.dsp.global(name) return "global " .. name end
+  function hl.dsp.event(name) return "event " .. name end
   function hl.dispatch(what) table.insert(state.dispatched, what) end
 
   function hl.get_layers()
@@ -55,14 +56,16 @@ local function hyprland(open_layers)
     table.insert(state.gestures, { fingers = spec.fingers, direction = spec.direction, scale = scale, action = spec.action })
   end
 
-  -- What a swipe does: a built-in action's name, what a function dispatched,
-  -- "nothing" for a function that dispatched nothing, or "unmatched".
+  -- What a swipe does: a built-in action's name, what a function or a start
+  -- callback dispatched, "nothing" when it dispatched nothing, or "unmatched".
   function state.swipe(fingers, direction)
     state.dispatched = {}
     for _, gesture in ipairs(state.gestures) do
       if gesture.fingers == fingers and (gesture.direction == direction or gesture.direction == axis_of[direction]) then
-        if type(gesture.action) ~= "function" then return gesture.action end
-        gesture.action()
+        local action = gesture.action
+        if type(action) == "table" then action = action.start end
+        if type(action) ~= "function" then return action end
+        action()
         return state.dispatched[1] or "nothing"
       end
     end
@@ -104,6 +107,24 @@ local function scenario(with_omarchy, options, check, open_layers)
   expect(table.concat(state.errors, "; "), "", "config errors")
 end
 
+-- Runs trackpad-gestures.lua as the trackpad-gestures helper does, through
+-- hyprctl eval after the config loaded: Exposé's own gesture is removed first,
+-- then registered ("on") or only checked ("probe"). Hyprland reports a refusal
+-- only to hyprctl, so it is not a config error. Returns what the helper prints.
+local function gesture(state, slot, fingers, direction, mode)
+  local helper = dofile(root .. "/trackpad-gestures.lua")
+  local before = #state.errors
+  helper(slot, fingers, direction, "off")
+  while #state.errors > before do table.remove(state.errors) end
+  helper(slot, fingers, direction, mode)
+  local refused = #state.errors > before
+  while #state.errors > before do table.remove(state.errors) end
+  if refused then return "taken" end
+  return mode == "on" and "on" or "free"
+end
+
+local function event(slot) return "event expose.window-overview:gesture:" .. slot end
+
 local function check_hyprland_swipe(state, fingers)
   expect(state.swipe(fingers, "left"), "workspace", "swipe with Exposé closed")
   state.expose("opened")
@@ -124,9 +145,40 @@ scenario(false, nil, function(state)
   expect(state.swipe(3, "left"), "workspace", "swipe after Exposé closed")
 end, 1)
 
+-- Exposé's gestures beside Hyprland's workspace swipe on the same fingers. They
+-- keep firing while Exposé is open, so the same gesture closes it.
+scenario(false, { fingers = 4, scale = 0.5 }, function(state)
+  expect(gesture(state, "4-up", 4, "up", "on"), "on", "swipe up registered")
+  expect(gesture(state, "4-pinch", 4, "pinchout", "on"), "on", "pinch registered")
+  expect(state.swipe(4, "up"), event("4-up"), "swipe up with Exposé closed")
+  expect(state.swipe(4, "pinchout"), event("4-pinch"), "pinch")
+  expect(state.swipe(4, "left"), "workspace", "workspace swipe beside them")
+  state.expose("opened")
+  expect(state.swipe(4, "up"), event("4-up"), "swipe up with Exposé open")
+  expect(state.swipe(4, "left"), "nothing", "workspace swipe with Exposé open")
+  state.expose("closed")
+  expect(gesture(state, "4-up", 4, "up", "on"), "on", "registering again replaces Exposé's own")
+  expect(gesture(state, "4-up", 4, "up", "probe"), "free", "a gesture without an action is removed")
+  expect(state.swipe(4, "up"), "unmatched", "swipe up after removal")
+  expect(state.swipe(4, "right"), "workspace", "workspace swipe after removal")
+end)
+
+-- A gesture of the user's own wins and is reported as taken, and Exposé's
+-- removal leaves it alone.
+scenario(false, nil, function(state)
+  state.hl.gesture({ fingers = 4, direction = "up", action = "fullscreen" })
+  state.hl.gesture({ fingers = 3, direction = "pinch", action = "fullscreen" })
+  expect(gesture(state, "4-up", 4, "up", "on"), "taken", "the user's swipe up refuses Exposé's")
+  expect(gesture(state, "4-up", 4, "up", "probe"), "taken", "a probe finds the user's swipe up")
+  expect(gesture(state, "3-spread", 3, "pinchin", "probe"), "taken", "the user's pinch covers spread")
+  expect(state.swipe(4, "up"), "fullscreen", "the user's swipe up")
+  expect(gesture(state, "4-down", 4, "down", "probe"), "free", "swipe down is free")
+  expect(state.swipe(4, "down"), "unmatched", "a probe leaves nothing behind")
+end)
+
 local file = io.open(omarchy_gestures)
 if not file then
-  print("workspace gesture check: no " .. omarchy_gestures .. ", so only the checks without Omarchy's gestures ran")
+  print("gesture check: no " .. omarchy_gestures .. ", so only the checks without Omarchy's gestures ran")
   return
 end
 file:close()
@@ -152,10 +204,22 @@ scenario(true, { fingers = 4, scale = 0.5 }, function(state, omarchy)
   expect(state.swipe(3, "left"), "nothing", "Omarchy's swipe with Exposé open")
 end)
 
+-- Omarchy leaves four-finger swipe up and every pinch free; its own swipes are
+-- taken, and keep doing what Omarchy defined.
+scenario(true, nil, function(state, omarchy)
+  expect(gesture(state, "4-up", 4, "up", "on"), "on", "swipe up beside Omarchy's gestures")
+  expect(gesture(state, "4-pinch", 4, "pinchout", "on"), "on", "pinch beside Omarchy's gestures")
+  expect(gesture(state, "4-down", 4, "down", "on"), "taken", "Omarchy's four-finger swipe down")
+  expect(gesture(state, "3-up", 3, "up", "probe"), "taken", "Omarchy's three-finger swipe up")
+  expect(state.swipe(4, "up"), event("4-up"), "swipe up")
+  expect(state.swipe(4, "down"), "fullscreen", "Omarchy's four-finger swipe down")
+  expect(state.swipe(4, "left"), omarchy.move, "Omarchy's four-finger swipe")
+end)
+
 -- On three fingers it replaces Omarchy's swipe, leaving four fingers alone.
 scenario(true, { fingers = 3 }, function(state, omarchy)
   check_hyprland_swipe(state, 3)
   expect(state.swipe(4, "left"), omarchy.move, "Omarchy's four-finger swipe")
 end)
 
-print("workspace gesture check: all checks passed")
+print("gesture check: all checks passed")

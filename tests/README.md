@@ -15,11 +15,16 @@ that display being unplugged. Run
 place as Omarchy does on a theme switch, and checks that the icon on screen
 changes. It also checks that a link to the user's own icon, unknown names, and
 an Omarchy without drawn icons are left to the icon theme.
-`tests/check-workspace-gesture.lua` loads `workspace-gesture.lua` into a model of
+`tests/check-gestures.lua` loads `workspace-gesture.lua` into a model of
 Hyprland's gesture table, after the installed Omarchy's default gestures and
 without them. It checks that workspace swipes do nothing while Exposé is open,
 that Omarchy's own swipe is otherwise unchanged, and that no gesture is refused
-or removed twice, which Hyprland reports as a config error.
+or removed twice, which Hyprland reports as a config error. It then runs
+`trackpad-gestures.lua` as the `trackpad-gestures` helper does at runtime:
+Exposé's swipes and pinches fire whether or not it is open, a gesture of the
+user's or Omarchy's wins and is reported as taken, a probe leaves nothing
+behind, and removal leaves the user's gestures alone. `tst_gestures.qml` checks
+that every gesture has a setting and maps pinch and spread to Hyprland's names.
 `./tests/check-blur-lock` checks the blur helper with a temporary runtime directory
 and fake `hyprctl`: planted symlinks and invalid lock paths cannot damage files or
 change compositor settings, and concurrent sessions serialize through restoration.
