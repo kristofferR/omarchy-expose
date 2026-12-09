@@ -76,6 +76,10 @@ var travelDistance = 300;
 // goes however little of the way it got.
 var flickSpeed = 1.5;
 
+// Fingers still for longer than this, in milliseconds, have stopped: how fast
+// they moved before says nothing about how they lift.
+var restTime = 100;
+
 // The actions that open the overview, and so can follow the fingers.
 function followsFingers(action) {
     return action === "all-windows" || action === "app-windows";

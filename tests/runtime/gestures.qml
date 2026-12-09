@@ -240,6 +240,58 @@ Item {
             verifyClosed();
         }
 
+        // 30% of the way in a few milliseconds, well over a flick's speed.
+        function moveFast(slot, from) {
+            for (var step = 0; step <= 3; step++) {
+                root.updateGestureTrack(slot, from + step * 30);
+                wait(5);
+            }
+        }
+
+        function test_flickFinishesShortOfHalfway() {
+            root.runGesture("3-up");
+            tryCompare(root, "opened", true);
+            moveFast("3-up", 0);
+            root.endGestureTrack("3-up", false);
+            verifyOpen();
+            root.runGesture("3-down");
+            moveFast("3-down", 0);
+            root.endGestureTrack("3-down", false);
+            verifyClosed();
+        }
+
+        // The speed from before a pause is gone, even if the fingers stir
+        // again just before they lift.
+        function test_pauseEndsAFlick() {
+            root.runGesture("3-up");
+            tryCompare(root, "opened", true);
+            moveFast("3-up", 0);
+            rest();
+            root.updateGestureTrack("3-up", 91);
+            root.endGestureTrack("3-up", false);
+            compare(root.opened, false);
+            verifyClosed();
+
+            openSettled();
+            root.runGesture("3-down");
+            moveFast("3-down", 0);
+            rest();
+            root.updateGestureTrack("3-down", 91);
+            root.endGestureTrack("3-down", false);
+            compare(root.opened, true);
+            verifyOpen();
+        }
+
+        function test_flickAfterAPauseCounts() {
+            root.runGesture("3-up");
+            tryCompare(root, "opened", true);
+            root.updateGestureTrack("3-up", 20);
+            rest();
+            moveFast("3-up", 21);
+            root.endGestureTrack("3-up", false);
+            verifyOpen();
+        }
+
         // Cancelled however far it got, a closing gesture leaves it open.
         function test_cancelledClosingReopens() {
             openSettled();

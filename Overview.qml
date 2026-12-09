@@ -296,9 +296,12 @@ Item {
         var progress = Gestures.progressFor(distance, track.opening);
         var now = Date.now();
         var elapsed = now - track.time;
+        if (elapsed > Gestures.restTime)
+            track.samples = 0;
         if (track.time > 0 && elapsed > 0) {
             var velocity = (progress - track.progress) * 1000 / elapsed;
-            // The first sample stands alone; later ones smooth out the jitter.
+            // The first sample, and the first after a rest, stands alone;
+            // later ones smooth out the jitter.
             track.velocity = track.samples > 0 ? 0.6 * velocity + 0.4 * track.velocity : velocity;
             track.samples++;
         }
@@ -323,7 +326,7 @@ Item {
         if (!track || track.slot !== slot)
             return;
         // Fingers that rested before lifting were not flicking.
-        var velocity = Date.now() - track.time > 100 ? 0 : track.velocity;
+        var velocity = Date.now() - track.time > Gestures.restTime ? 0 : track.velocity;
         // Dismissed with the track still set, so the exit knows the fingers
         // held the overview (see startDismiss).
         if (!Gestures.endsOpen(track.progress, velocity, track.opening, cancelled)) {
