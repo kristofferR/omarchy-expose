@@ -17,6 +17,7 @@ import "WorkspaceModel.js" as WorkspaceModel
 import "ScreenLayout.js" as ScreenLayout
 import "SettingsSchema.js" as SettingsSchema
 import "HotCorners.js" as HotCorners
+import "Gestures.js" as Gestures
 
 Item {
     id: root
@@ -172,6 +173,74 @@ Item {
         return result;
     }
     onHotCornerSurfacesChanged: root.scheduleHotCornerRearm()
+    // Trackpad gestures: what each slot does and its command (see Gestures.js),
+    // and whether Hyprland let Exposé have it: "on", "free", "taken", or
+    // "failed" when the helper could not tell.
+    readonly property var gestureActions: {
+        var actions = {};
+        Gestures.slots.forEach(function (slot) {
+            actions[slot] = SettingsSchema.read(root.pluginEntry, Gestures.keyFor(slot));
+        });
+        return actions;
+    }
+    readonly property var gestureCommands: {
+        var commands = {};
+        Gestures.slots.forEach(function (slot) {
+            commands[slot] = Gestures.commandFor(root.pluginEntry, slot);
+        });
+        return commands;
+    }
+    property var gestureStates: ({})
+    // The slots to register, as text so that only a change to which ones have
+    // an action registers them again; the action itself is read when one
+    // fires. Nothing is registered while the settings are unreadable.
+    readonly property string gestureRegistration: pluginSettings.ready
+        ? "ready:" + Gestures.slots.filter(function (slot) { return root.gestureActions[slot] !== "off"; }).join(",")
+        : ""
+    onGestureRegistrationChanged: root.syncGestures()
+
+    // One run at a time, each with the latest settings, so quick changes land
+    // in order. The command is built here rather than bound: a binding would
+    // still hold the previous settings when the change handler starts it.
+    function syncGestures() {
+        if (gestureSync.running) {
+            gestureSync.queued = true;
+            return;
+        }
+        gestureSync.command = [root.pluginDir + "/trackpad-gestures"].concat(Gestures.slots.map(function (slot) {
+            var wanted = pluginSettings.ready && root.gestureActions[slot] !== "off";
+            return Gestures.helperArgument(slot, wanted ? "on" : "probe");
+        }));
+        gestureSync.running = true;
+    }
+
+    Process {
+        id: gestureSync
+        property bool queued: false
+        stdout: SplitParser {
+            onRead: function (line) {
+                var fields = String(line).split(" ");
+                if (!Gestures.isSlot(fields[0]))
+                    return;
+                var next = Object.assign({}, root.gestureStates);
+                next[fields[0]] = fields[1];
+                root.gestureStates = next;
+            }
+        }
+        onExited: {
+            if (!queued)
+                return;
+            queued = false;
+            root.syncGestures();
+        }
+    }
+
+    function runGesture(slot) {
+        var action = root.gestureActions[slot];
+        if (Gestures.isSlot(slot) && action !== "off")
+            root.runCornerAction(action, "", root.gestureCommands[slot]);
+    }
+
     // How long the pointer has to rest in the corner before it fires. Zero
     // keeps the original instant trip; longer dwells stop stray flings.
     readonly property int hotCornerDelay: SettingsSchema.read(root.pluginEntry, "hotCornerDelay")
@@ -631,7 +700,8 @@ Item {
         showDesktop.toggle();
     }
 
-    function runCornerAction(action, screenName, position) {
+    // A corner's or a gesture's action. The command is for the "command" action.
+    function runCornerAction(action, screenName, command) {
         if (action === "desktop") {
             root.toggleDesktop();
             return;
@@ -640,7 +710,7 @@ Item {
             root.showOverview(action, screenName);
             return;
         }
-        var argv = HotCorners.argvFor(action, HotCorners.commandFor(root.pluginEntry, position));
+        var argv = HotCorners.argvFor(action, command);
         if (!argv)
             return;
         root.animationReplay = null;
@@ -1047,6 +1117,16 @@ Item {
         return next;
     }
 
+    // The shell command a gesture runs when its action is "command".
+    function setGestureCommand(slot, command) {
+        if (!Gestures.isSlot(slot))
+            return "";
+        var next = String(command || "").trim();
+        if (next !== root.gestureCommands[slot])
+            root.updatePluginSetting(Gestures.commandKeyFor(slot), next);
+        return next;
+    }
+
     // The single-corner setting: that corner opens all windows, alone.
     function setHotCornerPosition(position) {
         var next = HotCorners.isPosition(position) ? position : "top-left";
@@ -1116,7 +1196,7 @@ Item {
         if (idle && root.hotCornerIgnoreFullscreen && HotCorners.showsFullscreen(Hyprland.monitors ? Hyprland.monitors.values : [], screenName))
             return;
         root.hotCornerArmed = false;
-        root.runCornerAction(root.hotCornerActions[position], screenName, position);
+        root.runCornerAction(root.hotCornerActions[position], screenName, root.hotCornerCommands[position]);
     }
 
     function clearOverviewScreen() {
@@ -2149,9 +2229,13 @@ Item {
             if (event && event.name === "configreloaded") {
                 compositorBorders.refresh();
                 root.installLayerRule();
+                // A reload clears every gesture.
+                root.syncGestures();
             }
             if (event && event.name === "custom" && event.data === "expose.window-overview:toggle")
                 root.toggle();
+            if (event && event.name === "custom" && String(event.data).indexOf(Gestures.eventPrefix) === 0)
+                root.runGesture(String(event.data).slice(Gestures.eventPrefix.length));
             if (event && event.name === "fullscreen" && root.hotCornerIgnoreFullscreen)
                 Hyprland.refreshToplevels();
         }
@@ -2364,6 +2448,29 @@ Item {
         function hotCornerDelay(value: real): string { return root.setSettingFromIpc("hotCornerDelay", value); }
         function hotCornerAllDisplays(mode: string): string { return root.setSettingFromIpc("hotCornerAllDisplays", mode); }
         function hotCornerIgnoreFullscreen(mode: string): string { return root.setSettingFromIpc("hotCornerIgnoreFullscreen", mode); }
+        // What a trackpad gesture does, as a corner does: "4-pinch apps".
+        function gesture(slot: string, action: string): string {
+            if (!Gestures.isSlot(slot))
+                return SettingsSchema.expectedOneOf(Gestures.slots);
+            return root.setSettingFromIpc(Gestures.keyFor(slot), action);
+        }
+        // The command a gesture runs with the "command" action; "" clears it.
+        function gestureCommand(slot: string, command: string): string {
+            if (!Gestures.isSlot(slot))
+                return SettingsSchema.expectedOneOf(Gestures.slots);
+            return root.setGestureCommand(slot, command);
+        }
+        // Every gesture as JSON: { "4-up": { "action": "all-windows", "state": "on" }, ... },
+        // where state is on, free (no action), taken (Hyprland gave it to
+        // another gesture), failed (the check itself failed), or unknown
+        // before the first check.
+        function gestures(): string {
+            var result = {};
+            Gestures.slots.forEach(function (slot) {
+                result[slot] = { action: root.gestureActions[slot], state: root.gestureStates[slot] || "unknown" };
+            });
+            return JSON.stringify(result);
+        }
         function moveCursorToWindow(mode: string): string { return root.setSettingFromIpc("moveCursorToWindow", mode); }
         function multiMonitorMode(mode: string): string { return root.setSettingFromIpc("multiMonitorMode", mode); }
     }

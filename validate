@@ -27,7 +27,7 @@ QT_QPA_PLATFORM=offscreen timeout 300s "$qt6_bin/qmltestrunner" -input tests
 ./tests/check-theme-runtime
 ./tests/check-wallpaper-runtime
 ./tests/check-themed-icons-runtime
-lua tests/check-workspace-gesture.lua
+lua tests/check-gestures.lua
 
 # Make the installed UI component types visible to qmllint. Of Commons, only
 # Color is: since Qt 6.12.1 qmllint warns about a type read through a namespace
@@ -57,7 +57,7 @@ printf 'module qs.Commons\nsingleton Color 1.0 Color.qml\n' > "$lint_dir/qs/Comm
 
 # One file per call: bash -n checks only its first argument and hands the
 # rest to that script as arguments.
-for script in background-blur-session tests/live/check-ipc tests/check-theme-runtime tests/check-settings-runtime tests/check-hot-corner-runtime tests/check-wallpaper-runtime tests/check-themed-icons-runtime tests/check-blur-lock; do
+for script in background-blur-session trackpad-gestures tests/live/check-ipc tests/check-theme-runtime tests/check-settings-runtime tests/check-hot-corner-runtime tests/check-wallpaper-runtime tests/check-themed-icons-runtime tests/check-blur-lock; do
   bash -n "$script"
 done
 timeout 15s ./tests/check-blur-lock

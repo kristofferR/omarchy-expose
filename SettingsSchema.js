@@ -110,6 +110,17 @@ var specs = {
     hotCornerEnabled: { fallback: true },
     hotCornerAllDisplays: { fallback: false },
     hotCornerIgnoreFullscreen: { fallback: false },
+    // What each trackpad gesture does, from the corners' actions; see
+    // Gestures.js. Four fingers open Exposé as Mission Control and App Exposé
+    // do on a Mac.
+    gesture3Up: { fallback: "off", options: cornerActionOptions() },
+    gesture4Up: { fallback: "all-windows", options: cornerActionOptions() },
+    gesture3Down: { fallback: "off", options: cornerActionOptions() },
+    gesture4Down: { fallback: "app-windows", options: cornerActionOptions() },
+    gesture3Pinch: { fallback: "off", options: cornerActionOptions() },
+    gesture4Pinch: { fallback: "off", options: cornerActionOptions() },
+    gesture3Spread: { fallback: "off", options: cornerActionOptions() },
+    gesture4Spread: { fallback: "off", options: cornerActionOptions() },
     livePreviews: { fallback: true },
     moveCursorToWindow: { fallback: true },
     showFooter: { fallback: true },

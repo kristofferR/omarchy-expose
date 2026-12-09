@@ -21,6 +21,10 @@ ShellRoot {
         property bool hotCornerEnabled: false
         property bool hotCornerAllDisplays: false
         property bool hotCornerIgnoreFullscreen: false
+        // Three-finger swipe up is taken, and four-finger pinch runs a command.
+        property var gestureActions: ({"3-up": "off", "4-up": "all-windows", "3-down": "off", "4-down": "app-windows", "3-pinch": "off", "4-pinch": "command", "3-spread": "off", "4-spread": "desktop"})
+        property var gestureCommands: ({"4-pinch": "omarchy-launch-browser"})
+        property var gestureStates: ({"3-up": "taken", "4-up": "on", "3-down": "free", "4-down": "on", "3-pinch": "free", "4-pinch": "on", "3-spread": "free", "4-spread": "on"})
         property var hotCornerActions: ({"top-left": "all-windows", "top-right": "command", "bottom-left": "app-windows", "bottom-right": "desktop"})
         property var hotCornerCommands: ({"top-left": "", "top-right": "omarchy-launch-browser", "bottom-left": "", "bottom-right": ""})
         property int hotCornerDelayPreview: -1
@@ -75,6 +79,12 @@ ShellRoot {
             next[position] = action;
             controller.hotCornerActions = next;
             return action;
+        }
+        function setGestureCommand(slot, command) {
+            var next = Object.assign({}, controller.gestureCommands);
+            next[slot] = command;
+            controller.gestureCommands = next;
+            return command;
         }
         function setHotCornerCommand(position, command) {
             var next = Object.assign({}, controller.hotCornerCommands);
@@ -178,8 +188,9 @@ ShellRoot {
         var items = settings.settingsFocusItems();
         // Page 3 skips the drag toggle, which is disabled while the strip is off.
         // Page 4: category, enable, four corner actions, top right's command,
-        // all displays, ignore fullscreen, delay.
-        var expectedCounts = [5, 7, 3, 5, 10, 8];
+        // all displays, ignore fullscreen, delay, then seven gesture actions
+        // (three-finger swipe up is in use) and four-finger pinch's command.
+        var expectedCounts = [5, 7, 3, 5, 18, 8];
         require(items.length === expectedCounts[index % 6], "focusable controls on page " + index);
         settings.focusSettingsCategory();
         require(items[0].activeFocus, "category focus on page " + index);
@@ -205,7 +216,7 @@ ShellRoot {
         require(items[items.length - 1].activeFocus, "Backtab wraps to the last control on page " + index);
         if (index % 6 === 4) {
             controller.hotCornerEnabled = false;
-            require(settings.settingsFocusItems().length === 2, "disabled hot corner controls are skipped");
+            require(settings.settingsFocusItems().length === 10, "disabled hot corner controls are skipped, gestures stay");
             controller.hotCornerEnabled = true;
         }
         if (index % 6 === 5) {
