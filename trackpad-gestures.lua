@@ -8,13 +8,62 @@
 --
 -- Hyprland refuses a gesture that one of the user's config or Omarchy's comes
 -- before, and reports that only to hyprctl, so the user's always win. The odd
--- scale is how removal finds Exposé's gesture and leaves theirs alone; a start
--- callback never reads it.
+-- scale is how removal finds Exposé's gesture and leaves theirs alone; the
+-- callbacks never read it.
+--
+-- A registered gesture tells Exposé three things, as custom events:
+--
+--   expose.window-overview:gesture:<slot>                    recognized
+--   expose.window-overview:gesture-update:<slot>:<distance>  fingers moved
+--   expose.window-overview:gesture-end:<slot>:<0|1>          lifted (1: cancelled)
+--
+-- The distance is how far the fingers have travelled the gesture's way since
+-- it started, negative once they go back past where they began, so the
+-- overview can follow them as Hyprland's workspace swipe does.
+
+-- Hyprland's own measure for pinches (ITrackpadGesture.cpp), so a pinch
+-- travels about as far as a swipe.
+local PINCH_SCALE = 400
+local PINCH_OUT_ADD = 1.6
+
+-- For a swipe, how far one event moved the fingers the gesture's way; for a
+-- pinch, how far they are from where they began. The second value says which.
+local function travel(direction, event)
+  local delta = event.delta or {}
+  if direction == "up" then return -(delta.y or 0), false end
+  if direction == "down" then return delta.y or 0, false end
+  local scale = event.scale or 1
+  -- Hyprland names pinches by zoom: pinchin is the fingers spreading.
+  if direction == "pinchin" then return (scale - 1) * PINCH_SCALE, true end
+  return (1 - scale) * PINCH_SCALE * PINCH_OUT_ADD, true
+end
+
 return function(slot, fingers, direction, mode)
   local gesture = { fingers = fingers, direction = direction, scale = 0.99 }
   if mode ~= "off" then
-    -- Fires once the gesture is recognized, not when the fingers lift.
-    gesture.action = { start = function() hl.dispatch(hl.dsp.event("expose.window-overview:gesture:" .. slot)) end }
+    local distance = 0
+    local function send(kind, suffix)
+      hl.dispatch(hl.dsp.event("expose.window-overview:gesture" .. kind .. slot .. (suffix or "")))
+    end
+    local function moved(event)
+      local amount, absolute = travel(direction, event)
+      distance = absolute and amount or distance + amount
+      send("-update:", string.format(":%.1f", distance))
+    end
+    gesture.action = {
+      -- Fires once the gesture is recognized, not when the fingers lift.
+      start = function(event)
+        distance = 0
+        send(":")
+        if event then moved(event) end
+      end,
+      update = function(event)
+        if event then moved(event) end
+      end,
+      finish = function(event)
+        send("-end:", (event and event.cancelled) and ":1" or ":0")
+      end,
+    }
     hl.gesture(gesture)
     if mode == "on" then return end
   end

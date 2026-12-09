@@ -90,6 +90,8 @@
   "settings.enableHotCorners": "Enable hot corners",
   "settings.enableHotCorners.description": "Move the pointer into a corner to run its action.",
   "settings.footerKeysHint": "1–6 category   Tab controls",
+  "settings.gestureFollowsFingers": "Gestures follow fingers",
+  "settings.gestureFollowsFingers.description": "Swiping or pinching to open or close the overview moves the windows with your fingers, and lifting them finishes the way they were going. Off, the gesture plays the whole animation as soon as it is recognized.",
   "settings.gestures": "Trackpad gestures",
   "settings.gestures.description": "Swipe or pinch on the trackpad to run an action, as a corner does. The same gesture closes Exposé again. Gestures that Omarchy or your Hyprland config already use show as In use.",
   "settings.gestures.fourFingerPinch": "Four-finger pinch",

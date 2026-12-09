@@ -60,3 +60,68 @@ function helperArgument(slot, mode) {
     var p = parts(slot);
     return [slot, p.fingers, p.kind.direction, mode].join(":");
 }
+
+// While Exposé opens or closes, a gesture that does it follows the fingers,
+// as Mission Control does: trackpad-gestures.lua sends how far they have
+// travelled, and the overview stands that far along its animation. Lifting
+// them finishes the way they were going.
+var updatePrefix = "expose.window-overview:gesture-update:";
+var endPrefix = "expose.window-overview:gesture-end:";
+
+// How far the fingers travel, in Hyprland's units, for the whole animation:
+// Hyprland's default workspace swipe distance.
+var travelDistance = 300;
+
+// A flick at least this fast, in animations per second, finishes the way it
+// goes however little of the way it got.
+var flickSpeed = 1.5;
+
+// The actions that open the overview, and so can follow the fingers.
+function followsFingers(action) {
+    return action === "all-windows" || action === "app-windows";
+}
+
+// "<slot>:<rest>" as { slot, rest }, or null for anything else.
+function splitEvent(text) {
+    var value = String(text);
+    var colon = value.indexOf(":");
+    if (colon < 0 || !isSlot(value.slice(0, colon)))
+        return null;
+    return { slot: value.slice(0, colon), rest: value.slice(colon + 1) };
+}
+
+// An update event's data after its prefix, as { slot, distance }. A
+// compositor in a comma locale may write the decimal point as a comma.
+function parseUpdate(text) {
+    var parts = splitEvent(text);
+    if (!parts)
+        return null;
+    var distance = Number(parts.rest.replace(",", "."));
+    return isFinite(distance) ? { slot: parts.slot, distance: distance } : null;
+}
+
+// An end event's data after its prefix, as { slot, cancelled }.
+function parseEnd(text) {
+    var parts = splitEvent(text);
+    return parts ? { slot: parts.slot, cancelled: parts.rest === "1" } : null;
+}
+
+// How far along the opening animation the fingers stand, 0 to 1, given how
+// far they travelled and whether the gesture opens the overview or closes it.
+function progressFor(distance, opening) {
+    var along = Math.max(0, Math.min(1, Number(distance) / travelDistance));
+    return opening ? along : 1 - along;
+}
+
+// Whether the overview ends open once the fingers lift, given how far along
+// the opening animation they stand and how fast they were moving it, in
+// animations per second. A cancelled gesture goes back to where it began.
+function endsOpen(progress, velocity, opening, cancelled) {
+    if (cancelled)
+        return !opening;
+    if (velocity >= flickSpeed)
+        return true;
+    if (velocity <= -flickSpeed)
+        return false;
+    return progress >= 0.5;
+}

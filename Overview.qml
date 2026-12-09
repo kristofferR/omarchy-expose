@@ -248,8 +248,92 @@ Item {
 
     function runGesture(slot) {
         var action = root.gestureActions[slot];
-        if (Gestures.isSlot(slot) && action !== "off")
-            root.runCornerAction(action, "", root.gestureCommands[slot]);
+        if (!Gestures.isSlot(slot) || action === "off")
+            return;
+        root.gestureTrack = null;
+        gestureTrackTimeout.stop();
+        if (root.gestureFollowsFingers && Gestures.followsFingers(action) && !Style.reduceMotion) {
+            // An overview still animating away reopens on its own curve.
+            if (!root.opened && !root.openingPending && !root.surfaceMounted) {
+                root.beginGestureTrack(slot, true);
+            } else if (root.opened && root.motionSettled && !root.settingsOpen
+                    && !overviewMotionAnimation.running && root.showsOverviewMode(action, "")) {
+                // The gesture closes the overview: it follows the fingers
+                // back toward the desktop and only dismisses once they lift.
+                root.beginGestureTrack(slot, false);
+                if (root.glideStyle && !root.glideAnythingLands())
+                    root.glideFading = true;
+                root.motionTarget = 0;
+                root.motionEpoch++;
+                return;
+            }
+        }
+        root.runCornerAction(action, "", root.gestureCommands[slot]);
+    }
+
+    // The gesture the overview follows while the fingers are down, as
+    // { slot, opening, progress, velocity, time }; see Gestures.js.
+    property var gestureTrack: null
+
+    function beginGestureTrack(slot, opening) {
+        root.gestureTrack = { slot: slot, opening: opening, progress: opening ? 0 : 1, velocity: 0, time: 0 };
+        gestureTrackTimeout.restart();
+    }
+
+    function updateGestureTrack(slot, distance) {
+        var track = root.gestureTrack;
+        if (!track || track.slot !== slot)
+            return;
+        gestureTrackTimeout.restart();
+        var progress = Gestures.progressFor(distance, track.opening);
+        var now = Date.now();
+        var elapsed = now - track.time;
+        if (track.time > 0 && elapsed > 0) {
+            var velocity = (progress - track.progress) * 1000 / elapsed;
+            track.velocity = 0.6 * velocity + 0.4 * track.velocity;
+        }
+        track.progress = progress;
+        track.time = now;
+        root.applyGestureTrack();
+    }
+
+    // Stands the overview where the fingers are, once it is on screen; an
+    // opening still waiting for its surface catches up when it gets there.
+    function applyGestureTrack() {
+        var track = root.gestureTrack;
+        if (!track || !root.opened || !root.surfaceMounted || root.glideGateActive)
+            return;
+        overviewMotionAnimation.stop();
+        // Short of settled, so the cards keep their motion until the fingers lift.
+        root.motionProgress = Math.min(0.998, track.progress);
+    }
+
+    function endGestureTrack(slot, cancelled) {
+        var track = root.gestureTrack;
+        if (!track || track.slot !== slot)
+            return;
+        root.gestureTrack = null;
+        gestureTrackTimeout.stop();
+        // Fingers that rested before lifting were not flicking.
+        var velocity = Date.now() - track.time > 100 ? 0 : track.velocity;
+        if (!Gestures.endsOpen(track.progress, velocity, track.opening, cancelled)) {
+            root.dismiss();
+            return;
+        }
+        // An opening still on its way to the screen animates in by itself.
+        if (root.opened && root.surfaceMounted && !root.glideGateActive)
+            root.animateMotionTo(1);
+    }
+
+    // Finishes a gesture whose end Hyprland never sent, such as one cut short
+    // by a config reload, so the overview is not left halfway.
+    Timer {
+        id: gestureTrackTimeout
+        interval: 1500
+        onTriggered: {
+            if (root.gestureTrack)
+                root.endGestureTrack(root.gestureTrack.slot, false);
+        }
     }
 
     // How long the pointer has to rest in the corner before it fires. Zero
@@ -267,6 +351,7 @@ Item {
     readonly property int hotCornerReach: Style.space(48)
     readonly property int hotCornerDepth: Style.space(6)
     readonly property bool moveCursorToWindow: SettingsSchema.read(root.pluginEntry, "moveCursorToWindow")
+    readonly property bool gestureFollowsFingers: SettingsSchema.read(root.pluginEntry, "gestureFollowsFingers")
     readonly property bool minimizeFloatingOnTiledActivation: SettingsSchema.read(root.pluginEntry, "minimizeFloatingOnTiledActivation")
     // Minimized windows come back only through the dock, so Omarchy does not
     // minimize while the dock is off, and neither does this setting.
@@ -523,6 +608,11 @@ Item {
         // Taken before the overlay takes keyboard focus. Right after a shell
         // restart the active window is not known yet; focus history may be.
         root.originToplevel = Hyprland.activeToplevel || WindowModel.mostRecent(root.allToplevels);
+        // Anything else opening the overview takes it from a gesture closing it.
+        if (root.gestureTrack && !root.gestureTrack.opening) {
+            root.gestureTrack = null;
+            gestureTrackTimeout.stop();
+        }
         // Reopening before the overlay is gone cancels the activation.
         root.pendingActivation = null;
         root.pendingWorkspace = null;
@@ -594,6 +684,8 @@ Item {
 
     function startDismiss(notifyShell, replay) {
         root.stopGlideGate();
+        root.gestureTrack = null;
+        gestureTrackTimeout.stop();
         if (root.opened && !root.closingWorkspaces) {
             var held = {};
             for (var index = 0; index < Quickshell.screens.length; index++) {
@@ -814,6 +906,15 @@ Item {
         root.stopGlideGate();
         var next = target >= 0.5 ? 1 : 0;
         overviewMotionAnimation.stop();
+        // An opening that follows the fingers waits on them, not on a clock.
+        if (next > 0 && root.gestureTrack && root.gestureTrack.opening) {
+            if (root.motionTarget <= 0)
+                root.slideMotionDirection = String(root.slideDirection["in"]);
+            root.motionTarget = 1;
+            root.motionEpoch++;
+            root.applyGestureTrack();
+            return;
+        }
         root.motionTarget = next;
         var distance = Math.abs(next - root.motionProgress);
         // Omarchy's no-animations mode (`omarchy toggle animations`) skips the
@@ -2342,6 +2443,16 @@ Item {
                 root.toggle();
             if (event && event.name === "custom" && String(event.data).indexOf(Gestures.eventPrefix) === 0)
                 root.runGesture(String(event.data).slice(Gestures.eventPrefix.length));
+            if (event && event.name === "custom" && String(event.data).indexOf(Gestures.updatePrefix) === 0) {
+                var update = Gestures.parseUpdate(String(event.data).slice(Gestures.updatePrefix.length));
+                if (update)
+                    root.updateGestureTrack(update.slot, update.distance);
+            }
+            if (event && event.name === "custom" && String(event.data).indexOf(Gestures.endPrefix) === 0) {
+                var end = Gestures.parseEnd(String(event.data).slice(Gestures.endPrefix.length));
+                if (end)
+                    root.endGestureTrack(end.slot, end.cancelled);
+            }
             if (event && event.name === "custom" && event.data === "expose.window-overview:activation-ready:" + root.floatingActivationSequence)
                 root.finishFloatingActivation();
             if (event && event.name === "fullscreen" && root.hotCornerIgnoreFullscreen)
@@ -2580,6 +2691,7 @@ Item {
             return JSON.stringify(result);
         }
         function moveCursorToWindow(mode: string): string { return root.setSettingFromIpc("moveCursorToWindow", mode); }
+        function gestureFollowsFingers(mode: string): string { return root.setSettingFromIpc("gestureFollowsFingers", mode); }
         function minimizeFloatingOnTiledActivation(mode: string): string { return root.setSettingFromIpc("minimizeFloatingOnTiledActivation", mode); }
         function multiMonitorMode(mode: string): string { return root.setSettingFromIpc("multiMonitorMode", mode); }
     }

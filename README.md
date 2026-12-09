@@ -137,7 +137,7 @@ Settings saved by older versions keep working: the one corner chosen there opens
 
 ## Trackpad gestures
 
-Under **Settings → Corners & gestures**, a grid gives swipe up, swipe down, pinch, and spread on three and on four fingers an action each, from the same list as the corners. Four-finger swipe up opens All windows and four-finger swipe down App windows; the rest are off. A gesture starts its action as soon as Hyprland recognizes it, without waiting for your fingers to lift, and works like a corner: the same gesture closes Exposé again.
+Under **Settings → Corners & gestures**, a grid gives swipe up, swipe down, pinch, and spread on three and on four fingers an action each, from the same list as the corners. Four-finger swipe up opens All windows and four-finger swipe down App windows; the rest are off. A gesture starts its action as soon as Hyprland recognizes it, without waiting for your fingers to lift, and works like a corner: the same gesture closes Exposé again. A gesture set to All windows or App windows follows your fingers, as Mission Control does: the windows move as far as you swipe or pinch, and lifting your fingers finishes the animation the way they were going, or goes back if you swiped less than halfway without a flick. With Omarchy's animations off, it opens and closes at once. Turn this off under **Motion → Gestures follow fingers** to have a gesture play the whole animation as soon as it is recognized.
 
 Exposé registers its gestures with Hyprland itself, and again after every `hyprctl reload`, so `input.lua` needs nothing for them. A gesture your Hyprland config or Omarchy already uses comes first and shows as **In use** in the grid. Omarchy's own gestures take every three-finger swipe and four-finger swipes left, right, and down, so with them on, four-finger swipe down stays Omarchy's fullscreen. Swipes left and right stay with workspaces.
 
@@ -209,6 +209,7 @@ omarchy-shell expose gestureCommand 3-up "omarchy-launch-browser"  # the command
 omarchy-shell expose gestures                    # JSON: every gesture's action, and whether it is on, free, taken, or failed
 omarchy-shell expose hotCornerDelay 0            # 0-1000 ms of dwell before it fires
 omarchy-shell expose moveCursorToWindow on       # on | off
+omarchy-shell expose gestureFollowsFingers on    # on | off
 omarchy-shell expose minimizeFloatingOnTiledActivation on # on | off
 omarchy-shell expose initialWorkspaceScope all   # all | current
 omarchy-shell expose workspaceLabelStyle full    # full | slot
