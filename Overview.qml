@@ -917,6 +917,10 @@ Item {
             root.open(JSON.stringify({ mode: mode, apps: appIds }));
         else if (!root.showsOverviewMode(mode, appIds))
             root.switchOverviewMode(mode, appIds);
+        else
+            // Already showing it, but a gesture may still be holding it part
+            // way: the request to open wins over the fingers.
+            root.releaseGestureTrack();
     }
 
     function switchOverviewMode(mode, appIds) {
