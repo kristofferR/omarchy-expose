@@ -3317,6 +3317,10 @@ Item {
                     id: overviewColumn
                     anchors.fill: parent
                     anchors.margins: Style.spacing.sm
+                    anchors.topMargin: {
+                        var inset = ScreenLayout.notchInset(root.shell && root.shell.bar, overviewWindow.screenName);
+                        return inset > 0 ? inset + Style.space(12) : Style.spacing.sm;
+                    }
                     spacing: Style.spacing.md
 
                     Ui.BorderSurface {

@@ -1,5 +1,14 @@
 .pragma library
 
+// Omarchy raises the top bar above its configured size only on screens
+// where it has to cover a notch. The reported height is already logical.
+function notchInset(bar, screenName) {
+    if (!bar || bar.position !== "top" || typeof bar.barSizeFor !== "function")
+        return 0;
+    var height = bar.barSizeFor(screenName);
+    return height > bar.barSize ? height : 0;
+}
+
 function named(list, name) {
     for (var index = 0; index < list.length; index++)
         if (list[index] && list[index].name === name)

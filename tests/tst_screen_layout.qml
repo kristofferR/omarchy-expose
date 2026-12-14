@@ -5,6 +5,23 @@ import "../ScreenLayout.js" as ScreenLayout
 TestCase {
     name: "ScreenLayout"
 
+    function test_notchInsetIsPerScreen() {
+        var bar = {
+            position: "top",
+            barSize: 26,
+            barSizeFor: function (name) { return name === "eDP-1" ? 32 : 26; }
+        };
+        compare(ScreenLayout.notchInset(bar, "eDP-1"), 32);
+        compare(ScreenLayout.notchInset(bar, "DP-4"), 0);
+        bar.position = "bottom";
+        compare(ScreenLayout.notchInset(bar, "eDP-1"), 0);
+    }
+
+    function test_noPerScreenBarSizes() {
+        compare(ScreenLayout.notchInset(null, "eDP-1"), 0);
+        compare(ScreenLayout.notchInset({ position: "top", barSize: 32 }, "eDP-1"), 0);
+    }
+
     function test_outermostDisplay_data() {
         return [
             { tag: "top-left", position: "top-left", expected: "left" },
