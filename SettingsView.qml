@@ -1171,7 +1171,7 @@ Item {
             [windowFooterChoices, workspaceLabelStyleChoices],
             [initialWorkspaceScopeChoices, displayModeChoicesControl, specialWorkspacesToggle, workspaceStripToggle, workspaceDragToggle, workspaceStripIconsToggle],
             [hotCornerToggle, hotCornerTopLeftAction, hotCornerTopLeftCommand, hotCornerTopRightAction, hotCornerTopRightCommand, hotCornerBottomLeftAction, hotCornerBottomLeftCommand, hotCornerBottomRightAction, hotCornerBottomRightCommand, hotCornerAllDisplaysToggle, hotCornerIgnoreFullscreenToggle, hotCornerDelaySlider].concat(settingsView.gestureFocusItems()),
-            [motionAnimateButton, animationStyleChoices, animationSameSpeedToggle, slideDirectionChoices, slideDirectionInChoices, slideDirectionOutChoices, animationSpeedSlider, animationInSlider, animationOutSlider]
+            [motionAnimateButton, animationStyleChoices, animationSameSpeedToggle, slideDirectionChoices, slideDirectionInChoices, slideDirectionOutChoices, animationSpeedSlider, animationInSlider, animationOutSlider, gestureFollowsFingersToggle]
         ];
         return settingsView.availableFocusItems([categoryButton].concat(controls[settingsView.controller.settingsCategoryIndex] || []));
     }
@@ -2051,6 +2051,19 @@ Item {
                                     settingsView.controller.animationDurationPreviewStyle = settingsView.controller.animationStyle;
                                     settingsView.controller.animationOutDurationPreview = next;
                                 }
+                            }
+                        }
+
+                        SettingRow {
+                            label: settingsView.tr("settings.gestureFollowsFingers")
+                            description: settingsView.tr("settings.gestureFollowsFingers.description")
+
+                            Item { Layout.fillWidth: true }
+
+                            SettingToggle {
+                                id: gestureFollowsFingersToggle
+                                checked: settingsView.controller.gestureFollowsFingers
+                                onToggled: function (checked) { settingsView.controller.setSetting("gestureFollowsFingers", checked); }
                             }
                         }
                     }

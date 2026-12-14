@@ -123,6 +123,8 @@ var specs = {
     gesture4Spread: { fallback: "off", options: cornerActionOptions() },
     livePreviews: { fallback: true },
     moveCursorToWindow: { fallback: true },
+    // Whether a gesture that opens or closes the overview follows the fingers.
+    gestureFollowsFingers: { fallback: true },
     minimizeFloatingOnTiledActivation: { fallback: false },
     showFooter: { fallback: true },
     closeButton: { fallback: false },

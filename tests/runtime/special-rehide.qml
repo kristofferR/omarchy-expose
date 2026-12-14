@@ -32,6 +32,10 @@ Item {
     property var glideLandingTop: null
     property var glideLandingWorkspaces: ({})
     property var appKeys: []
+    // From the gestures that follow the fingers, which open() and startDismiss() release.
+    property var gestureTrack: null
+    function releaseGestureTrack() {}
+    QtObject { id: gestureTrackTimeout; function stop() {} }
     function payloadOptions() { return {}; }
     function appKeysFor() { return []; }
     function stopGlideGate() {}
