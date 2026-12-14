@@ -203,11 +203,19 @@ Item {
     }
     property var gestureStates: ({})
     // The slots to register, as text so that only a change to which ones have
-    // an action registers them again; the action itself is read when one
-    // fires. Nothing is registered while the settings are unreadable.
+    // an action, or which follow the fingers, registers them again; the action
+    // itself is read when one fires. Nothing is registered while the settings
+    // are unreadable.
     readonly property string gestureRegistration: pluginSettings.ready
-        ? "ready:" + Gestures.slots.filter(function (slot) { return root.gestureActions[slot] !== "off"; }).join(",")
+        ? "ready:" + Gestures.slots.filter(function (slot) { return root.gestureActions[slot] !== "off"; })
+            .map(function (slot) { return slot + ":" + root.gestureHelperMode(slot); }).join(",")
         : ""
+
+    // "follow" for a slot whose fingers the overview follows, which then
+    // reports every movement; "on" for one that only says it was recognized.
+    function gestureHelperMode(slot) {
+        return root.gestureFollowsFingers && Gestures.followsFingers(root.gestureActions[slot]) ? "follow" : "on";
+    }
     onGestureRegistrationChanged: root.syncGestures()
 
     // One run at a time, each with the latest settings, so quick changes land
@@ -220,7 +228,7 @@ Item {
         }
         gestureSync.command = [root.pluginDir + "/trackpad-gestures"].concat(Gestures.slots.map(function (slot) {
             var wanted = pluginSettings.ready && root.gestureActions[slot] !== "off";
-            return Gestures.helperArgument(slot, wanted ? "on" : "probe");
+            return Gestures.helperArgument(slot, wanted ? root.gestureHelperMode(slot) : "probe");
         }));
         gestureSync.running = true;
     }
@@ -248,8 +256,124 @@ Item {
 
     function runGesture(slot) {
         var action = root.gestureActions[slot];
-        if (Gestures.isSlot(slot) && action !== "off")
-            root.runCornerAction(action, "", root.gestureCommands[slot]);
+        if (!Gestures.isSlot(slot) || action === "off")
+            return;
+        root.releaseGestureTrack();
+        if (root.gestureFollowsFingers && Gestures.followsFingers(action) && !Style.reduceMotion) {
+            // An overview still animating away reopens on its own curve.
+            if (!root.opened && !root.openingPending && !root.surfaceMounted) {
+                root.beginGestureTrack(slot, true);
+            } else if (root.opened && root.motionSettled && !root.settingsOpen
+                    && !overviewMotionAnimation.running && root.showsOverviewMode(action, "")) {
+                // The gesture closes the overview: it follows the fingers
+                // back toward the desktop and only dismisses once they lift.
+                root.beginGestureTrack(slot, false);
+                if (root.glideStyle && !root.glideAnythingLands())
+                    root.glideFading = true;
+                root.motionTarget = 0;
+                root.slideMotionDirection = String(root.slideDirection["out"]);
+                root.motionEpoch++;
+                return;
+            }
+        }
+        root.runCornerAction(action, "", root.gestureCommands[slot]);
+    }
+
+    // The gesture the overview follows while the fingers are down, as
+    // { slot, opening, progress, velocity, samples, time, timedProgress }; see
+    // Gestures.js. The time is Hyprland's, of the movement the speed was last
+    // measured at, and timedProgress is where the fingers stood then.
+    property var gestureTrack: null
+
+    function beginGestureTrack(slot, opening) {
+        root.gestureTrack = { slot: slot, opening: opening, progress: opening ? 0 : 1, velocity: 0, samples: 0, time: -1, timedProgress: 0 };
+        gestureTrackTimeout.restart();
+    }
+
+    function updateGestureTrack(slot, distance, time) {
+        var track = root.gestureTrack;
+        if (!track || track.slot !== slot)
+            return;
+        gestureTrackTimeout.restart();
+        var progress = Gestures.progressFor(distance, track.opening);
+        var elapsed = time - track.time;
+        if (track.time < 0 || elapsed < 0) {
+            // Nothing to measure from yet, or Hyprland's clock started over.
+            track.velocity = 0;
+            track.samples = 0;
+        } else if (elapsed > 0) {
+            var velocity = (progress - track.timedProgress) * 1000 / elapsed;
+            // The first sample, and the first after a rest, stands alone;
+            // later ones smooth out the jitter.
+            track.velocity = track.samples > 0 && elapsed <= Gestures.restTime
+                ? 0.6 * velocity + 0.4 * track.velocity : velocity;
+            track.samples++;
+        }
+        track.progress = progress;
+        // Movements with one timestamp count toward the next one's speed.
+        if (elapsed !== 0) {
+            track.time = time;
+            track.timedProgress = progress;
+        }
+        root.applyGestureTrack();
+    }
+
+    // Stands the overview where the fingers are, once it is on screen; an
+    // opening still waiting for its surface catches up when it gets there.
+    function applyGestureTrack() {
+        var track = root.gestureTrack;
+        if (!track || !root.opened || !root.surfaceMounted || root.glideGateActive)
+            return;
+        overviewMotionAnimation.stop();
+        // Short of settled, so the cards keep their motion until the fingers lift.
+        root.motionProgress = Math.min(0.998, track.progress);
+    }
+
+    // Without a time, when Hyprland never said the fingers lifted, they count
+    // as resting.
+    function endGestureTrack(slot, cancelled, time) {
+        var track = root.gestureTrack;
+        if (!track || track.slot !== slot)
+            return;
+        // Fingers that rested before lifting were not flicking.
+        var velocity = time - track.time <= Gestures.restTime ? track.velocity : 0;
+        // Dismissed with the track still set, so the exit knows the fingers
+        // held the overview (see startDismiss).
+        if (!Gestures.endsOpen(track.progress, velocity, track.opening, cancelled)) {
+            root.dismiss();
+            return;
+        }
+        root.gestureTrack = null;
+        gestureTrackTimeout.stop();
+        // An opening still on its way to the screen animates in by itself.
+        if (root.opened && root.surfaceMounted && !root.glideGateActive)
+            root.animateMotionTo(1);
+    }
+
+    // Stops following a gesture without finishing it the fingers' way: when
+    // something else takes over the overview, it settles back open from
+    // wherever the fingers left it. An opening still on its way to the
+    // screen animates in by itself.
+    function releaseGestureTrack() {
+        if (!root.gestureTrack)
+            return;
+        root.gestureTrack = null;
+        gestureTrackTimeout.stop();
+        if (root.opened && root.surfaceMounted && !root.glideGateActive)
+            root.animateMotionTo(1);
+    }
+
+    // Finishes a gesture whose end Hyprland never sent, so the overview is not
+    // left halfway. Resting fingers send nothing, so this waits far longer
+    // than anyone pauses mid-swipe; a config reload, which drops the end too,
+    // finishes the gesture at once (see onRawEvent).
+    Timer {
+        id: gestureTrackTimeout
+        interval: 30000
+        onTriggered: {
+            if (root.gestureTrack)
+                root.endGestureTrack(root.gestureTrack.slot, false);
+        }
     }
 
     // How long the pointer has to rest in the corner before it fires. Zero
@@ -267,6 +391,7 @@ Item {
     readonly property int hotCornerReach: Style.space(48)
     readonly property int hotCornerDepth: Style.space(6)
     readonly property bool moveCursorToWindow: SettingsSchema.read(root.pluginEntry, "moveCursorToWindow")
+    readonly property bool gestureFollowsFingers: SettingsSchema.read(root.pluginEntry, "gestureFollowsFingers")
     readonly property bool minimizeFloatingOnTiledActivation: SettingsSchema.read(root.pluginEntry, "minimizeFloatingOnTiledActivation")
     // Minimized windows come back only through the dock, so Omarchy does not
     // minimize while the dock is off, and neither does this setting.
@@ -523,6 +648,9 @@ Item {
         // Taken before the overlay takes keyboard focus. Right after a shell
         // restart the active window is not known yet; focus history may be.
         root.originToplevel = Hyprland.activeToplevel || WindowModel.mostRecent(root.allToplevels);
+        // Anything else opening the overview takes it from a gesture closing it.
+        if (root.gestureTrack && !root.gestureTrack.opening)
+            root.releaseGestureTrack();
         // Reopening before the overlay is gone cancels the activation.
         root.pendingActivation = null;
         root.pendingWorkspace = null;
@@ -594,6 +722,11 @@ Item {
 
     function startDismiss(notifyShell, replay) {
         root.stopGlideGate();
+        // However it closes, an overview the fingers held part way has never
+        // settled; see beginExitMotion.
+        var followed = !!root.gestureTrack;
+        root.gestureTrack = null;
+        gestureTrackTimeout.stop();
         if (root.opened && !root.closingWorkspaces) {
             var held = {};
             for (var index = 0; index < Quickshell.screens.length; index++) {
@@ -613,7 +746,7 @@ Item {
             return;
         if (root.surfaceMounted) {
             if (!root.awaitingFloatingActivation)
-                root.beginExitMotion();
+                root.beginExitMotion(followed);
             return;
         }
         overviewMotionAnimation.stop();
@@ -626,8 +759,11 @@ Item {
         root.finishDismiss();
     }
 
-    function beginExitMotion() {
-        if (root.glideStyle && root.motionSettled && !root.glideAnythingLands())
+    // A closing with no window to fly home fades out whole. An overview the
+    // fingers held part way (`followed`) never settled, and has no flight
+    // under way to keep.
+    function beginExitMotion(followed) {
+        if (root.glideStyle && (root.motionSettled || followed) && !root.glideAnythingLands())
             root.glideFading = true;
         root.animateMotionTo(0);
     }
@@ -716,9 +852,14 @@ Item {
             root.open(JSON.stringify({ mode: mode, apps: appIds }));
         else if (!root.showsOverviewMode(mode, appIds))
             root.switchOverviewMode(mode, appIds);
+        else
+            // Already showing it, but a gesture may still be holding it part
+            // way: the request to open wins over the fingers.
+            root.releaseGestureTrack();
     }
 
     function switchOverviewMode(mode, appIds) {
+        root.releaseGestureTrack();
         root.animationReplay = null;
         root.appKeys = root.appKeysFor(mode, appIds);
         root.filterText = "";
@@ -814,6 +955,15 @@ Item {
         root.stopGlideGate();
         var next = target >= 0.5 ? 1 : 0;
         overviewMotionAnimation.stop();
+        // An opening that follows the fingers waits on them, not on a clock.
+        if (next > 0 && root.gestureTrack && root.gestureTrack.opening) {
+            if (root.motionTarget <= 0)
+                root.slideMotionDirection = String(root.slideDirection["in"]);
+            root.motionTarget = 1;
+            root.motionEpoch++;
+            root.applyGestureTrack();
+            return;
+        }
         root.motionTarget = next;
         var distance = Math.abs(next - root.motionProgress);
         // Omarchy's no-animations mode (`omarchy toggle animations`) skips the
@@ -1093,6 +1243,7 @@ Item {
 
     // Opens on the first page, or on the page given.
     function openSettings(categoryIndex) {
+        root.releaseGestureTrack();
         // A closing overview opens again too, rather than leaving Settings
         // open on nothing.
         if (!root.opened && !root.openingPending)
@@ -2335,13 +2486,26 @@ Item {
             if (event && event.name === "configreloaded") {
                 compositorBorders.refresh();
                 root.installLayerRule();
-                // A reload clears every gesture.
+                // A reload clears every gesture, and with it the end of one
+                // the fingers are still making.
+                if (root.gestureTrack)
+                    root.endGestureTrack(root.gestureTrack.slot, false);
                 root.syncGestures();
             }
             if (event && event.name === "custom" && event.data === "expose.window-overview:toggle")
                 root.toggle();
             if (event && event.name === "custom" && String(event.data).indexOf(Gestures.eventPrefix) === 0)
                 root.runGesture(String(event.data).slice(Gestures.eventPrefix.length));
+            if (event && event.name === "custom" && String(event.data).indexOf(Gestures.updatePrefix) === 0) {
+                var update = Gestures.parseUpdate(String(event.data).slice(Gestures.updatePrefix.length));
+                if (update)
+                    root.updateGestureTrack(update.slot, update.distance, update.time);
+            }
+            if (event && event.name === "custom" && String(event.data).indexOf(Gestures.endPrefix) === 0) {
+                var end = Gestures.parseEnd(String(event.data).slice(Gestures.endPrefix.length));
+                if (end)
+                    root.endGestureTrack(end.slot, end.cancelled, end.time);
+            }
             if (event && event.name === "custom" && event.data === "expose.window-overview:activation-ready:" + root.floatingActivationSequence)
                 root.finishFloatingActivation();
             if (event && event.name === "fullscreen" && root.hotCornerIgnoreFullscreen)
@@ -2580,6 +2744,7 @@ Item {
             return JSON.stringify(result);
         }
         function moveCursorToWindow(mode: string): string { return root.setSettingFromIpc("moveCursorToWindow", mode); }
+        function gestureFollowsFingers(mode: string): string { return root.setSettingFromIpc("gestureFollowsFingers", mode); }
         function minimizeFloatingOnTiledActivation(mode: string): string { return root.setSettingFromIpc("minimizeFloatingOnTiledActivation", mode); }
         function multiMonitorMode(mode: string): string { return root.setSettingFromIpc("multiMonitorMode", mode); }
     }

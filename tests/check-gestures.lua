@@ -120,10 +120,49 @@ local function gesture(state, slot, fingers, direction, mode)
   local refused = #state.errors > before
   while #state.errors > before do table.remove(state.errors) end
   if refused then return "taken" end
-  return mode == "on" and "on" or "free"
+  return mode == "probe" and "free" or "on"
 end
 
 local function event(slot) return "event expose.window-overview:gesture:" .. slot end
+
+-- A whole gesture through Exposé's callbacks, as Hyprland runs them: start
+-- with the first movement, one update per movement after it, then finish.
+-- Returns every event it sent.
+local function follow(state, fingers, direction, moves, cancelled)
+  for _, gesture in ipairs(state.gestures) do
+    if gesture.fingers == fingers and gesture.direction == direction and type(gesture.action) == "table" then
+      state.dispatched = {}
+      for index, move in ipairs(moves) do move.time_ms = 1000 + index end
+      gesture.action.start(moves[1])
+      for index = 2, #moves do
+        if gesture.action.update then gesture.action.update(moves[index]) end
+      end
+      if gesture.action.finish then gesture.action.finish({ cancelled = cancelled, time_ms = 2000 }) end
+      return table.concat(state.dispatched, " | ")
+    end
+  end
+  return "unmatched"
+end
+
+-- Exposé's gestures report how far the fingers travelled their way, so the
+-- overview can follow them, when, and whether the gesture was cancelled.
+scenario(false, nil, function(state)
+  expect(gesture(state, "3-up", 3, "up", "follow"), "on", "swipe up registered to follow")
+  expect(gesture(state, "3-spread", 3, "pinchin", "follow"), "on", "spread registered to follow")
+  expect(gesture(state, "4-up", 4, "up", "on"), "on", "swipe up registered")
+  local prefix = "event expose.window-overview:gesture"
+  expect(follow(state, 3, "up", { { delta = { x = 0, y = -10 } }, { delta = { x = 2, y = -30 } }, { delta = { x = 0, y = 15 } } }, false),
+    table.concat({ prefix .. ":3-up", prefix .. "-update:3-up:10.0:1001", prefix .. "-update:3-up:40.0:1002",
+      prefix .. "-update:3-up:25.0:1003", prefix .. "-end:3-up:0:2000" }, " | "), "a swipe up and partly back")
+  expect(follow(state, 3, "up", { { delta = { x = 0, y = -5 } } }, true),
+    table.concat({ prefix .. ":3-up", prefix .. "-update:3-up:5.0:1001", prefix .. "-end:3-up:1:2000" }, " | "),
+    "a new swipe starts from nothing, and a cancelled one says so")
+  expect(follow(state, 3, "pinchin", { { scale = 1.1 }, { scale = 1.25 } }, false),
+    table.concat({ prefix .. ":3-spread", prefix .. "-update:3-spread:40.0:1001", prefix .. "-update:3-spread:100.0:1002",
+      prefix .. "-end:3-spread:0:2000" }, " | "), "a spread measures from where it began")
+  expect(follow(state, 4, "up", { { delta = { x = 0, y = -10 } }, { delta = { x = 0, y = -30 } } }, false),
+    prefix .. ":4-up", "a gesture that does not follow sends no updates")
+end)
 
 local function check_hyprland_swipe(state, fingers)
   expect(state.swipe(fingers, "left"), "workspace", "swipe with Exposé closed")

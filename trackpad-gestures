@@ -1,10 +1,11 @@
 #!/bin/bash
 # Registers Exposé's trackpad gestures with Hyprland and reports which are free.
 #
-# Usage: trackpad-gestures <slot>:<fingers>:<direction>:<on|probe>...
+# Usage: trackpad-gestures <slot>:<fingers>:<direction>:<on|follow|probe>...
 #
 # Each gesture is first removed, in case an earlier run registered it. "on"
-# registers it again; "probe" only checks that it could be. Prints one line per
+# registers it again, "follow" likewise and reporting every movement; "probe"
+# only checks that it could be. Prints one line per
 # gesture: "<slot> on", "<slot> free", "<slot> taken", or "<slot> failed".
 # Taken means Hyprland refused it because a gesture of the user's or Omarchy's
 # comes first; failed is any other error, such as Hyprland not answering.
@@ -20,13 +21,13 @@ run_gesture() {
 
 for spec in "$@"; do
   IFS=: read -r slot fingers direction mode <<<"$spec"
-  if [[ ! $slot =~ ^[0-9]-[a-z]+$ || ! $fingers =~ ^[0-9]$ || ! $direction =~ ^[a-z]+$ || ! $mode =~ ^(on|probe)$ ]]; then
+  if [[ ! $slot =~ ^[0-9]-[a-z]+$ || ! $fingers =~ ^[0-9]$ || ! $direction =~ ^[a-z]+$ || ! $mode =~ ^(on|follow|probe)$ ]]; then
     echo "trackpad-gestures: invalid gesture $spec" >&2
     exit 2
   fi
   run_gesture "$slot" "$fingers" "$direction" off >/dev/null
   if output=$(run_gesture "$slot" "$fingers" "$direction" "$mode"); then
-    [[ $mode == on ]] && echo "$slot on" || echo "$slot free"
+    [[ $mode == probe ]] && echo "$slot free" || echo "$slot on"
   elif [[ $output == *"overshadowed by a previous gesture"* ]]; then
     echo "$slot taken"
   else

@@ -41,6 +41,7 @@ ShellRoot {
         property int hotCornerDelay: 0
         readonly property int effectiveHotCornerDelay: hotCornerDelayPreview >= 0 ? hotCornerDelayPreview : hotCornerDelay
         property bool moveCursorToWindow: true
+        property bool gestureFollowsFingers: true
         property bool minimizeFloatingOnTiledActivation: false
         property bool closeButton: false
         property string closeButtonSide: "right"
@@ -219,7 +220,8 @@ ShellRoot {
         // Page 4: category, enable, four corner actions, top right's command,
         // all displays, ignore fullscreen, delay, then seven gesture actions
         // (three-finger swipe up is in use) and four-finger pinch's command.
-        var expectedCounts = [5, 8, 3, 5, 18, 8];
+        // Page 5 ends with the gestures-follow-fingers toggle.
+        var expectedCounts = [5, 8, 3, 5, 18, 9];
         require(items.length === expectedCounts[index % 6], "focusable controls on page " + index);
         settings.focusSettingsCategory();
         require(items[0].activeFocus, "category focus on page " + index);
@@ -250,9 +252,9 @@ ShellRoot {
         }
         if (index % 6 === 5) {
             controller.separateTiming = false;
-            require(settings.settingsFocusItems().length === 6, "linked Slide hides separate controls");
+            require(settings.settingsFocusItems().length === 7, "linked Slide hides separate controls");
             controller.animationStyle = "original";
-            require(settings.settingsFocusItems().length === 5, "non-Slide hides directions");
+            require(settings.settingsFocusItems().length === 6, "non-Slide hides directions");
             controller.animationStyle = "slide";
             controller.separateTiming = true;
         }

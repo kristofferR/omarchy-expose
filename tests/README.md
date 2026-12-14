@@ -48,6 +48,13 @@ into an offscreen Qt Quick test. It checks immediate activation, one-shot dwell,
 exit/disable cancellation, and transitions through the overlapping strips in both
 directions. It runs as part of `./validate`.
 
+`./tests/check-gesture-runtime` does the same for the gestures that follow the
+fingers: it extracts the functions, animation, and timers that open and close the
+overview from `Overview.qml` and stubs only what surrounds them. It lifts the
+fingers before the surface or its blur is ready, cancels a closing gesture, and
+has an open request, a mode switch, or a dismissal take over before a late lift.
+It fails if the extracted code uses a name `tests/runtime/gestures.qml` lacks.
+
 `tst_screen_layout.qml` covers outermost-display selection with mixed logical
 sizes, negative coordinates, stacked displays, layout changes, and removal.
 
