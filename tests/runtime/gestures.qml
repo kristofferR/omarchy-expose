@@ -73,6 +73,10 @@ Item {
     Timer { id: backgroundBlurUpdate }
     Timer { id: animationReplayPause }
     Timer { id: floatingActivationTimeout }
+    // Keeping a hidden special workspace hidden is covered by check-special-rehide-runtime.
+    property var specialRehide: null
+    function clearSpecialRehide() {}
+    function hiddenSpecialOf(top) { return null; }
     function glideAnythingLands() { return true; }
     function animationInDurationFor(style) { return 100; }
     function animationOutDurationFor(style) { return 100; }

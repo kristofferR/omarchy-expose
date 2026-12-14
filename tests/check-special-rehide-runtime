@@ -1,0 +1,44 @@
+#!/bin/bash
+# Exercise how closing keeps a hidden special workspace hidden, with the actual
+# code from Overview.qml and simulated Hyprland events.
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+test_dir=$(mktemp -d)
+trap 'rm -rf "$test_dir"' EXIT
+
+extract() {
+  local part
+  part=$(sed -n "$2" Overview.qml)
+  if [[ -z $part ]]; then
+    echo "special rehide check: could not extract $1 from Overview.qml" >&2
+    exit 1
+  fi
+  printf '%s\n' "$part" >> "$test_dir/overview.qml"
+}
+
+for property in shownSpecials specialRehide; do
+  extract "$property" "/^    property var $property: /p"
+done
+for function in open startDismiss specialShownOn hiddenSpecialOf handleSpecialRehideEvent clearSpecialRehide luaString luaMonitorName; do
+  extract "$function()" "/^    function $function(/,/^    }\$/p"
+done
+extract specialRehideTimeout '/^    Timer {$/{N;/id: specialRehideTimeout$/{:a;N;/\n    }$/!ba;p}}'
+
+# Stand-ins for the Quickshell singletons that code names.
+cat > "$test_dir/Hyprland.js" <<'JS'
+.pragma library
+var activeToplevel = null;
+var dispatched = [];
+function dispatch(lua) { dispatched.push(lua); }
+JS
+printf '.pragma library\nvar screens = [];\n' > "$test_dir/Quickshell.js"
+
+while IFS= read -r line; do
+  if [[ $line == '// OVERVIEW CODE' ]]; then
+    cat "$test_dir/overview.qml"
+  else
+    printf '%s\n' "$line"
+  fi
+done < tests/runtime/special-rehide.qml > "$test_dir/tst_special_rehide.qml"
+
+QT_QPA_PLATFORM=offscreen timeout 15s /usr/lib/qt6/bin/qmltestrunner -input "$test_dir/tst_special_rehide.qml"
