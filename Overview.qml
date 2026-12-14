@@ -3315,12 +3315,10 @@ Item {
 
                 ColumnLayout {
                     id: overviewColumn
+                    readonly property real notchInset: ScreenLayout.notchInset(root.shell && root.shell.bar, overviewWindow.screenName)
                     anchors.fill: parent
                     anchors.margins: Style.spacing.sm
-                    anchors.topMargin: {
-                        var inset = ScreenLayout.notchInset(root.shell && root.shell.bar, overviewWindow.screenName);
-                        return inset > 0 ? inset + Style.space(12) : Style.spacing.sm;
-                    }
+                    anchors.topMargin: overviewColumn.notchInset > 0 ? overviewColumn.notchInset + Style.space(12) : Style.spacing.sm
                     spacing: Style.spacing.md
 
                     Ui.BorderSurface {
@@ -3430,8 +3428,10 @@ Item {
                         // The gap leaves room for a hovered card's lift and outline;
                         // more only shrinks the cards on a short display.
                         readonly property real gap: Style.space(32)
+                        // Quick Look can cover the search bar, but must clear the notch.
                         readonly property rect previewBounds: Qt.rect(-overviewColumn.x - overviewArea.x,
-                            -overviewColumn.y - overviewArea.y, overviewWindow.width, overviewWindow.height)
+                            overviewColumn.notchInset - overviewColumn.y - overviewArea.y,
+                            overviewWindow.width, overviewWindow.height - overviewColumn.notchInset)
                         readonly property var windowLayout: {
                             var revision = root.modelRevision;
                             var ratios = overviewWindow.screenToplevels.map(function (top) { return root.aspectRatioFor(top); });
