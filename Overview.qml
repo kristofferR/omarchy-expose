@@ -563,6 +563,14 @@ Item {
         }
         return true;
     }
+    // Hyprland picks the surface under a still pointer when a surface maps, not
+    // when a mapped one grows. The pre-warmed overlay grows from its parked 1x1,
+    // so until the mouse moved, clicks went to the window beneath it. Warping
+    // the cursor to where it already is runs that pick again, as mapping did.
+    onSurfacesConfiguredChanged: {
+        if (root.surfacesConfigured && root.opened)
+            Hyprland.dispatch("(function() local p = hl.get_cursor_pos(); hl.dispatch(hl.dsp.cursor.move({ x = p.x, y = p.y })) end)");
+    }
     property int glideCapturesWaiting: 0
     function glideCaptureWaiting(waiting) {
         root.glideCapturesWaiting = Math.max(0, root.glideCapturesWaiting + (waiting ? 1 : -1));
