@@ -24,7 +24,7 @@ if [[ ${1:-} == --layer-rule ]]; then
 fi
 
 if [[ ${1:-} == --resident ]] && command -v python3 >/dev/null 2>&1; then
-  exec python3 -u -c '
+  exec python3 -I -u -c '
 import collections
 import fcntl
 import json
