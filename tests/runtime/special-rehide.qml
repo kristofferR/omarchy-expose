@@ -32,6 +32,10 @@ Item {
     property var pendingActivation: null
     property var pendingWorkspace: null
     property var closingWorkspaces: null
+    property var closingCardToplevels: null
+    property var closingScreenToplevels: null
+    property var closingDeadToplevels: []
+    property string keyboardScreenName: ""
     property var addedWorkspaces: []
     property var animationReplay: null
     property var glideLandingTop: null
@@ -52,8 +56,14 @@ Item {
     function beginExitMotion() {}
     function animateMotionTo() {}
     function refreshHyprlandState() {}
+    function applyToplevelMetadata() {}
     function focusKeyboardSurface() {}
+    function workspaceForScreen(name) { return null; }
+    function toplevelsOnScreen(name) { return []; }
+    function toplevelsForScreen(name) { return []; }
     QtObject { id: floatingActivationTimeout; function stop() {} }
+    QtObject { id: movedWindowRefresh; function stop() {} }
+    QtObject { id: sessionOrderSettle; function stop() {} }
     QtObject { id: compositorBorders; function refresh() {} }
     QtObject { id: backgroundBlurSession; property bool running: false }
 

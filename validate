@@ -31,6 +31,7 @@ QT_QPA_PLATFORM=offscreen timeout 300s "$qt6_bin/qmltestrunner" -input tests
 ./tests/check-translations
 ./tests/check-themed-icons-runtime
 lua tests/check-gestures.lua
+lua tests/check-pointer-repick.lua
 
 # Make the installed UI component types visible to qmllint. Of Commons, only
 # Color is: since Qt 6.12.1 qmllint warns about a type read through a namespace
