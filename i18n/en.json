@@ -56,6 +56,10 @@
     "one": "%1 window",
     "other": "%1 windows"
   },
+  "settings.about.heart": "Heart on the marketplace",
+  "settings.about.sponsor": "Sponsor",
+  "settings.about.star": "Star on GitHub",
+  "settings.about.version": "Exposé %1",
   "settings.activationDelay": "Activation delay",
   "settings.activationDelay.description": "How long the pointer must stay in a corner. 0 acts on contact.",
   "settings.animationStyle": "Animation style",

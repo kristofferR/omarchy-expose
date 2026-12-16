@@ -56,6 +56,10 @@
     "one": "%1 ventana",
     "other": "%1 ventanas"
   },
+  "settings.about.heart": "Dar corazón en la tienda",
+  "settings.about.sponsor": "Patrocinar",
+  "settings.about.star": "Dar estrella en GitHub",
+  "settings.about.version": "Exposé %1",
   "settings.activationDelay": "Retraso de activación",
   "settings.activationDelay.description": "Cuánto tiempo debe quedarse el puntero en una esquina. 0 actúa al instante.",
   "settings.animationStyle": "Estilo de animación",

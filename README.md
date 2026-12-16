@@ -1,8 +1,14 @@
 # Exposé for Omarchy
 
-macOS-style Exposé for Omarchy: one key, a hot corner, or a trackpad swipe shows every open window as a live preview. Type to search, press Space to Quick Look, press Enter to launch. Hot corners work the way they do on a Mac, with All windows, App windows, and Desktop actions.
+macOS-style Exposé and Mission Control for Omarchy: one key, a hot corner, or a trackpad swipe shows every open window as a live preview. Type to search, press Space to Quick Look, press Enter to launch. Hot corners work the way they do on a Mac, with All windows, App windows, and Desktop actions.
 
 [![Exposé demo](https://github.com/kristofferR/omarchy-expose/releases/download/v5.5.0/demo.webp)](https://github.com/kristofferR/omarchy-expose/releases/download/v5.5.0/demo.mp4)
+
+```sh
+omarchy plugin add https://github.com/kristofferR/omarchy-expose.git --enable
+```
+
+Or find it as **Exposé** in the [Omarchy plugin marketplace](https://plugins.omarchy.org/plugin.html?id=expose.window-overview). See [Install](#install) for keys and gestures.
 
 ## Highlights
 
@@ -17,12 +23,6 @@ macOS-style Exposé for Omarchy: one key, a hot corner, or a trackpad swipe show
 - **Trackpad gestures.** Swipe up with four fingers for every window, and down for the app's windows where Omarchy's own four-finger swipe down is off, as Mission Control and App Exposé do on a Mac. Swipes and pinches on three or four fingers can each run any hot corner action.
 
 Everything is tunable from the built-in Settings panel and over IPC, and changes apply instantly.
-
-## ❤️ Support the project
-
-Enjoying Exposé for Omarchy? Sponsoring its development is a lovely way to say thanks and help keep the project growing.
-
-[![Sponsor on GitHub](https://img.shields.io/badge/Sponsor_on_GitHub-%E2%99%A1-ec6cb9?style=for-the-badge)](https://github.com/sponsors/kristofferR)
 
 ## Requirements
 
@@ -143,7 +143,7 @@ Exposé registers its gestures with Hyprland itself, and again after every `hypr
 
 ## Settings
 
-Open **Settings** from the footer while the overview is open. It is fully keyboard driven: 1-6 jump to a section, Up/Down move between controls, Left/Right adjust sliders and choices, Space or Enter flip toggles and press buttons, Escape closes. Changes apply immediately. Settings are grouped into **Appearance**, **Windows**, **Window labels**, **Workspaces**, **Corners & gestures**, and **Motion**, with explanatory text beneath the controls:
+Open **Settings** from the footer while the overview is open. It is fully keyboard driven: 1-6 jump to a section, Up/Down move between controls, Left/Right adjust sliders and choices, Space or Enter flip toggles and press buttons, Escape closes. Changes apply immediately. When the panel is wide enough, the foot of the sidebar shows the installed version, with links to star Exposé on GitHub, heart it on the marketplace, or sponsor it. Settings are grouped into **Appearance**, **Windows**, **Window labels**, **Workspaces**, **Corners & gestures**, and **Motion**, with explanatory text beneath the controls:
 
 - Opening animation: Glide (default: windows fly between their places on screen and in the grid, as in Mission Control), Original, Fade, Zoom, or Slide. With Omarchy's animations off (`omarchy toggle animations`), the overview appears and disappears at once
 - Animation duration saved per mode, linked for in/out by default or expandable to separate timings
@@ -250,7 +250,7 @@ Exposé runs unsandboxed inside Omarchy Shell with your user's permissions.
 - Its blur helper is plain Bash calling `hyprctl`, `jq`, `flock`, and `timeout`. Window focus goes through Omarchy Shell's own Hyprland connection.
 - It reads window, workspace, and monitor state from Quickshell's native Hyprland model, activates or closes the windows you select, and temporarily raises Hyprland's blur while open, restoring the previous value on close.
 - Settings writes touch only the plugin's entry in `~/.config/omarchy/shell.json`.
-- No network, no privilege escalation, no package installs, no services.
+- No network requests of its own: the links at the foot of Settings open in your browser. No privilege escalation, no package installs, no services.
 
 ## Troubleshooting
 
@@ -258,6 +258,12 @@ Exposé runs unsandboxed inside Omarchy Shell with your user's permissions.
 - **Workspace says “—”:** the native Hyprland model has not associated that Wayland toplevel yet. Very short-lived windows can briefly appear this way; restart Omarchy Shell if a normal window remains unassociated.
 - **Plugin not listed:** run `omarchy plugin validate .`, then `omarchy-shell shell rescanPlugins`.
 - **Shortcut does nothing:** run `hyprctl reload`, check `hyprctl configerrors`, and test `hyprctl dispatch 'hl.dsp.event("expose.window-overview:toggle")'` directly.
+
+## ❤️ Support the project
+
+Enjoying Exposé for Omarchy? A star here and a heart on its [marketplace page](https://plugins.omarchy.org/plugin.html?id=expose.window-overview) help others find it. Sponsoring its development is a lovely way to say thanks and help keep the project growing.
+
+[![Sponsor on GitHub](https://img.shields.io/badge/Sponsor_on_GitHub-%E2%99%A1-ec6cb9?style=for-the-badge)](https://github.com/sponsors/kristofferR)
 
 ## Credits
 
