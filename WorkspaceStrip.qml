@@ -72,13 +72,9 @@ Item {
     readonly property real gap: Style.spacing.md
     readonly property real labelHeight: Style.space(22)
     // Thumbnails shrink to fit the row, up to a fixed height.
-    readonly property real thumbHeight: {
-        var count = strip.workspaces.length;
-        var gaps = strip.gap * Math.max(0, count + (strip.canAdd ? 1 : 0) - 1);
-        var units = count * strip.aspect + (strip.canAdd ? 1 : 0);
-        var fit = units > 0 ? (strip.width - gaps) / units : Style.space(84);
-        return Math.max(Style.space(24), Math.min(Style.space(84), fit));
-    }
+    readonly property real thumbHeight: WorkspaceModel.stripThumbHeight(
+        strip.width, strip.workspaces.length, strip.canAdd, strip.aspect,
+        strip.gap, Style.space(24), Style.space(84))
     readonly property real thumbWidth: strip.thumbHeight * strip.aspect
     readonly property real radius: Math.max(0, Style.cornerRadius - Style.spacing.xs)
     readonly property real displayRowHeight: displayTiles.count > 0 ? Style.space(28) + strip.gap : 0

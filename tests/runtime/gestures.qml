@@ -34,8 +34,14 @@ Item {
     readonly property bool glideMotion: root.glideStyle && !root.glideFading
     property bool glideFading: false
     property bool glideGateActive: false
+    property bool surfaceWaitActive: false
     property bool surfacesConfigured: true
+    onSurfacesConfiguredChanged: {
+        root.checkGlideGate();
+        root.checkSurfaceWait();
+    }
     property int glideCapturesWaiting: 0
+    onGlideCapturesWaitingChanged: root.checkGlideGate()
     property var glideLandingTop: null
     property var glideLandingWorkspaces: ({})
     property var pendingActivation: null
@@ -50,6 +56,13 @@ Item {
     property bool backgroundBlurPrimed: false
     property bool backgroundBlurFailed: false
     property int backgroundBlurReleasePhase: 0
+    property int backgroundBlurSeq: 0
+    property bool backgroundBlurActive: false
+    property bool backgroundBlurReady: false
+    property bool backgroundBlurStopping: false
+    property string backgroundBlurPendingCommand: ""
+    property int lastRequestedBlur: -1
+    readonly property bool backgroundBlurDesired: root.desktopBackgroundBlur > 0 && !root.backgroundBlurFailed
     property string filterText: ""
     property bool desktopAfterDismiss: false
     property bool dismissNotifyShell: false
@@ -69,7 +82,12 @@ Item {
 
     // What surrounds it.
     QtObject { id: compositorBorders; function refresh() {} }
-    QtObject { id: backgroundBlurSession; property bool running: false; function write(text) {} }
+    QtObject {
+        id: backgroundBlurSession
+        property bool running: false
+        property var writes: []
+        function write(text) { writes.push(text); }
+    }
     QtObject { id: showDesktop; function show() {} }
     Timer { id: backgroundBlurUpdate }
     Timer { id: animationReplayPause }
@@ -111,6 +129,10 @@ Item {
 
         function cleanup() {
             root.backgroundBlurPrimed = true;
+            root.backgroundBlurActive = false;
+            root.backgroundBlurReady = false;
+            root.backgroundBlurStopping = false;
+            root.backgroundBlurPendingCommand = "";
             backgroundBlurSession.running = false;
             root.desktopBackgroundBlur = 0;
             root.dismiss();
@@ -261,7 +283,26 @@ Item {
             compare(root.glideGateActive, true);
             compare(root.motionProgress, 0);
             root.surfacesConfigured = true;
-            tryCompare(root, "glideGateActive", false);
+            // Reactive gate releases synchronously without waiting for another vsync.
+            compare(root.glideGateActive, false);
+            fuzzyCompare(root.motionProgress, 0.5, 0.001);
+            move("3-up", 240);
+            rest();
+            lift("3-up", false);
+            verifyOpen();
+        }
+
+        function test_nonGlideWaitsForConfiguredSurfaceThenCatchesUp() {
+            root.animationStyle = "fade";
+            root.surfacesConfigured = false;
+            root.runGesture("3-up");
+            tryCompare(root, "surfaceWaitActive", true);
+            move("3-up", 150);
+            wait(50);
+            compare(root.surfaceWaitActive, true);
+            compare(root.motionProgress, 0);
+            root.surfacesConfigured = true;
+            compare(root.surfaceWaitActive, false);
             fuzzyCompare(root.motionProgress, 0.5, 0.001);
             move("3-up", 240);
             rest();
@@ -430,6 +471,26 @@ Item {
             root.runGesture("3-down");
             compare(root.opened, false);
             verifyClosed();
+        }
+        function test_openDuringBlurShutdownQueuesInsteadOfWritingToStoppingHelper() {
+            // Simulate a running resident helper being stopped when blur is disabled,
+            // where Quickshell keeps running=true until the process exits.
+            backgroundBlurSession.writes = [];
+            backgroundBlurSession.running = true;
+            root.backgroundBlurReady = true;
+            root.desktopBackgroundBlur = 0;
+            root.syncBackgroundBlurResident();
+            compare(root.backgroundBlurStopping, true);
+            compare(root.backgroundBlurReady, false);
+
+            // Re-enable blur and open before the old process exits (running still true).
+            backgroundBlurSession.running = true;
+            root.desktopBackgroundBlur = 6;
+            root.open("{}");
+            compare(backgroundBlurSession.writes.length, 0);
+            verify(root.backgroundBlurPendingCommand.indexOf("open ") === 0);
+            compare(root.backgroundBlurActive, true);
+            compare(root.backgroundBlurFailed, false);
         }
     }
 }

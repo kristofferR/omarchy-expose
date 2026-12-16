@@ -23,6 +23,398 @@ if [[ ${1:-} == --layer-rule ]]; then
   exit
 fi
 
+if [[ ${1:-} == --resident ]] && command -v python3 >/dev/null 2>&1; then
+  exec python3 -u -c '
+import collections
+import fcntl
+import json
+import math
+import os
+import select
+import signal
+import socket
+import stat
+import subprocess
+import sys
+
+layer_rule_lua = sys.argv[1]
+
+
+def open_lock_dir():
+    runtime_dir = os.environ.get("XDG_RUNTIME_DIR", "")
+    uid = os.geteuid()
+    try:
+        st = os.stat(runtime_dir)
+    except OSError:
+        sys.stderr.write("expose: a user-owned XDG_RUNTIME_DIR is required\n")
+        sys.exit(1)
+    if not stat.S_ISDIR(st.st_mode) or st.st_uid != uid:
+        sys.stderr.write("expose: a user-owned XDG_RUNTIME_DIR is required\n")
+        sys.exit(1)
+    lock_dir = os.path.join(runtime_dir, "omarchy-expose-blur-session.lock.d")
+    try:
+        os.mkdir(lock_dir, 0o700)
+    except FileExistsError:
+        pass
+    except OSError:
+        sys.stderr.write("expose: could not create blur lock directory\n")
+        sys.exit(1)
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    try:
+        fd = os.open(lock_dir, flags)
+    except OSError:
+        sys.stderr.write("expose: a user-owned blur lock directory (not a symlink) is required\n")
+        sys.exit(1)
+    try:
+        fst = os.fstat(fd)
+        if not stat.S_ISDIR(fst.st_mode) or fst.st_uid != uid:
+            os.close(fd)
+            sys.stderr.write("expose: a user-owned blur lock directory (not a symlink) is required\n")
+            sys.exit(1)
+    except OSError:
+        os.close(fd)
+        sys.exit(1)
+    return fd
+
+
+def hypr_socket_path():
+    runtime_dir = os.environ.get("XDG_RUNTIME_DIR", "")
+    sig = os.environ.get("HYPRLAND_INSTANCE_SIGNATURE", "")
+    if not runtime_dir or not sig or "/" in sig or sig in (".", ".."):
+        return None
+    path = os.path.join(runtime_dir, "hypr", sig, ".socket.sock")
+    try:
+        st = os.stat(path)
+        if stat.S_ISSOCK(st.st_mode) and st.st_uid == os.geteuid():
+            return path
+    except OSError:
+        return None
+    return None
+
+
+def hypr_socket_call(sock_path, payload):
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+        sock.settimeout(2.0)
+        sock.connect(sock_path)
+        sock.sendall(payload.encode("utf-8"))
+        sock.shutdown(socket.SHUT_WR)
+        chunks = []
+        while True:
+            data = sock.recv(4096)
+            if not data:
+                break
+            chunks.append(data)
+        return b"".join(chunks).decode("utf-8", errors="replace")
+
+
+def parse_json_stream(raw):
+    dec = json.JSONDecoder()
+    objs = []
+    idx = 0
+    length = len(raw)
+    while idx < length:
+        while idx < length and raw[idx].isspace():
+            idx += 1
+        if idx >= length:
+            break
+        obj, idx = dec.raw_decode(raw, idx)
+        objs.append(obj)
+    return objs
+
+
+def read_saved_blur():
+    sock_path = hypr_socket_path()
+    if sock_path:
+        raw = hypr_socket_call(
+            sock_path,
+            "[[BATCH]]j/getoption decoration:blur:enabled;j/getoption decoration:blur:size;j/getoption decoration:blur:contrast",
+        )
+    else:
+        proc = subprocess.run(
+            [
+                "timeout", "--signal=TERM", "--kill-after=1", "2",
+                "hyprctl", "--batch", "-j",
+                "getoption decoration:blur:enabled; getoption decoration:blur:size; getoption decoration:blur:contrast",
+            ],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+            check=True,
+        )
+        raw = proc.stdout
+    objs = parse_json_stream(raw)
+    if len(objs) != 3:
+        raise ValueError("expected three blur options")
+    first, second, third = objs
+    if "bool" in first and isinstance(first["bool"], bool):
+        enabled = "true" if first["bool"] else "false"
+    elif "int" in first and isinstance(first["int"], int):
+        enabled = "true" if first["int"] != 0 else "false"
+    else:
+        raise ValueError("missing bool or int value")
+    if "int" not in second or second["int"] is None or isinstance(second["int"], bool):
+        raise ValueError("missing int value")
+    size = int(second["int"])
+    if "float" not in third or third["float"] is None or isinstance(third["float"], bool):
+        raise ValueError("missing float value")
+    contrast = float(third["float"])
+    if not math.isfinite(contrast):
+        raise ValueError("non-finite float value")
+    return enabled, size, contrast
+
+
+def hypr_eval(lua_expr):
+    sock_path = hypr_socket_path()
+    if sock_path:
+        try:
+            resp = hypr_socket_call(sock_path, "eval " + lua_expr).strip()
+            return resp == "ok"
+        except OSError:
+            return False
+    proc = subprocess.run(
+        ["timeout", "--signal=TERM", "--kill-after=1", "2", "hyprctl", "eval", lua_expr],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        text=True,
+    )
+    return proc.returncode == 0 and proc.stdout.strip() == "ok"
+
+
+def clamp_size(raw):
+    try:
+        value = int(raw)
+    except (TypeError, ValueError):
+        return None
+    if value < 0:
+        return 0
+    return min(20, value)
+
+
+lock_fd = open_lock_dir()
+locked = False
+active = False
+modified = False
+saved = None
+stop_requested = False
+
+
+def on_signal(_signum, _frame):
+    global stop_requested
+    stop_requested = True
+    raise SystemExit(0)
+
+
+for sig_num in (signal.SIGHUP, signal.SIGINT, signal.SIGTERM):
+    signal.signal(sig_num, on_signal)
+
+
+def acquire_session():
+    global locked, saved
+    if not locked:
+        fcntl.flock(lock_fd, fcntl.LOCK_EX)
+        locked = True
+    if saved is None:
+        try:
+            saved = read_saved_blur()
+        except Exception:
+            fcntl.flock(lock_fd, fcntl.LOCK_UN)
+            locked = False
+            raise
+
+
+def release_lock():
+    global locked, saved
+    saved = None
+    if locked:
+        try:
+            fcntl.flock(lock_fd, fcntl.LOCK_UN)
+        finally:
+            locked = False
+
+
+def apply_saved_blur():
+    if saved is None:
+        return True
+    enabled, size, contrast = saved
+    lua = f"hl.config({{ decoration = {{ blur = {{ enabled = {enabled}, size = {size}, contrast = {contrast!r} }} }} }})"
+    for _ in range(3):
+        if hypr_eval(lua):
+            return True
+    return False
+
+
+def restore_if_active():
+    global active, modified
+    if not active:
+        modified = False
+        release_lock()
+        return True
+    if not modified:
+        active = False
+        release_lock()
+        return True
+    if apply_saved_blur():
+        active = False
+        modified = False
+        release_lock()
+        return True
+    sys.stderr.write("expose: could not restore the previous Hyprland blur settings\n")
+    return False
+
+
+def apply_blur(size, with_layer_rule):
+    global active, modified
+    acquire_session()
+    was_active = active
+    saved_enabled, saved_size, contrast = saved
+    needs_config = modified or saved_enabled != "true" or saved_size != size
+    needs_rule = with_layer_rule
+    if not needs_config and not needs_rule:
+        active = True
+        return True
+    parts = []
+    if needs_rule:
+        parts.append(layer_rule_lua)
+    if needs_config:
+        parts.append(
+            f"hl.config({{ decoration = {{ blur = {{ enabled = true, size = {size}, contrast = {contrast!r} }} }} }})"
+        )
+        # Mark active/modified before calling Hyprland so a lost reply or
+        # mid-call signal always restores the saved blur settings.
+        active = True
+        modified = True
+    if hypr_eval("; ".join(parts)):
+        active = True
+        return True
+    if not was_active:
+        restore_if_active()
+    return False
+
+
+def reply(text):
+    sys.stdout.write(text + "\n")
+    sys.stdout.flush()
+
+
+queued = collections.deque()
+stdin_fd = sys.stdin.fileno()
+raw_buf = bytearray()
+stdin_eof = False
+
+
+def drain_lines_from_buf():
+    while True:
+        nl = raw_buf.find(b"\n")
+        if nl < 0:
+            break
+        line = bytes(raw_buf[:nl]).decode("utf-8", errors="replace")
+        del raw_buf[:nl + 1]
+        queued.append(line)
+
+
+def read_more(blocking):
+    global stdin_eof
+    if stdin_eof:
+        return False
+    if not blocking:
+        rlist, _, _ = select.select([stdin_fd], [], [], 0)
+        if not rlist:
+            return False
+    chunk = os.read(stdin_fd, 4096)
+    if not chunk:
+        stdin_eof = True
+        if raw_buf:
+            queued.append(bytes(raw_buf).decode("utf-8", errors="replace"))
+            raw_buf.clear()
+        return False
+    raw_buf.extend(chunk)
+    drain_lines_from_buf()
+    return True
+
+
+def read_next_line():
+    while not queued:
+        if stdin_eof:
+            return None
+        read_more(blocking=True)
+    return queued.popleft()
+
+
+def peek_ready_line():
+    while not queued and read_more(blocking=False):
+        pass
+    if queued:
+        return queued.popleft()
+    return None
+
+
+try:
+    while not stop_requested:
+        line = read_next_line()
+        if line is None:
+            break
+        parts = line.strip().split()
+        if not parts:
+            continue
+        cmd = parts[0]
+        if cmd == "close":
+            seq = parts[1] if len(parts) > 1 else "0"
+            if restore_if_active():
+                reply(f"closed {seq}")
+            else:
+                reply(f"err {seq}")
+            continue
+        if cmd not in ("open", "set") or len(parts) < 3:
+            continue
+        seq = parts[1]
+        size = clamp_size(parts[2])
+        if size is None:
+            continue
+        if cmd == "set":
+            # Coalesce consecutive slider updates already buffered in stdin.
+            while True:
+                nxt = peek_ready_line()
+                if nxt is None:
+                    break
+                nxt_parts = nxt.strip().split()
+                if len(nxt_parts) >= 3 and nxt_parts[0] == "set":
+                    nxt_size = clamp_size(nxt_parts[2])
+                    if nxt_size is not None:
+                        seq = nxt_parts[1]
+                        size = nxt_size
+                        continue
+                queued.appendleft(nxt)
+                break
+        if size == 0:
+            if restore_if_active():
+                reply(f"ok {seq} 0")
+            else:
+                reply(f"err {seq}")
+            continue
+        try:
+            ok = apply_blur(size, with_layer_rule=(cmd == "open"))
+        except Exception:
+            ok = False
+        if ok:
+            reply(f"ok {seq} {size}")
+        else:
+            reply(f"err {seq}")
+finally:
+    for sig_num in (signal.SIGHUP, signal.SIGINT, signal.SIGTERM):
+        signal.signal(sig_num, signal.SIG_IGN)
+    restore_if_active()
+    try:
+        os.close(lock_fd)
+    except OSError:
+        pass
+' "$layer_rule_lua"
+fi
+
+resident_fallback=false
+if [[ ${1:-} == --resident ]]; then
+  resident_fallback=true
+fi
+
 runtime_dir=${XDG_RUNTIME_DIR:-}
 [[ -n $runtime_dir && -d $runtime_dir && -O $runtime_dir ]] || {
   echo "expose: a user-owned XDG_RUNTIME_DIR is required" >&2
@@ -39,32 +431,135 @@ fi
 # symlink. The trailing /. also rejects non-directories if the path is replaced.
 # Keep the directory so waiting and future sessions always lock the same inode.
 exec 9<"$lock_dir/."
+
+read_saved_blur_bash() {
+  IFS=$'\t' read -r saved_enabled saved_size saved_contrast < <(
+    run_hyprctl --batch -j 'getoption decoration:blur:enabled; getoption decoration:blur:size; getoption decoration:blur:contrast' |
+      jq -ser '
+        if length != 3 then error("expected three blur options") else . end
+        | [
+            (.[0]
+              | if has("bool") then .bool
+                elif has("int") then .int != 0
+                else error("missing bool or int value")
+                end
+              | tostring),
+            (.[1]
+              | if has("int") and .int != null then .int | tostring
+                else error("missing int value")
+                end),
+            (.[2]
+              | if has("float") and .float != null then .float | tostring
+                else error("missing float value")
+                end)
+          ]
+        | @tsv'
+  )
+}
+
+if [[ $resident_fallback == true ]]; then
+  locked=false
+  active=false
+  saved_enabled=""
+  saved_size=""
+  saved_contrast=""
+
+  run_hyprctl_eval_ok() {
+    local reply
+    reply=$(run_hyprctl eval "$1" 2>/dev/null) || return 1
+    reply=${reply#"${reply%%[![:space:]]*}"}
+    reply=${reply%"${reply##*[![:space:]]}"}
+    [[ $reply == "ok" ]]
+  }
+
+  apply_saved_blur_fb() {
+    local attempt
+    for attempt in 1 2 3; do
+      if run_hyprctl_eval_ok "hl.config({ decoration = { blur = { enabled = ${saved_enabled}, size = ${saved_size}, contrast = ${saved_contrast} } } })"; then
+        return 0
+      fi
+    done
+    return 1
+  }
+
+  restore_fb() {
+    if [[ $active == true ]]; then
+      if apply_saved_blur_fb; then
+        active=false
+      else
+        echo "expose: could not restore the previous Hyprland blur settings" >&2
+        return 1
+      fi
+    fi
+    if [[ $locked == true ]]; then
+      flock -u 9 || true
+      locked=false
+    fi
+    return 0
+  }
+
+  trap 'trap "" HUP INT TERM; restore_fb || true' EXIT
+  trap 'exit 0' HUP INT TERM
+
+  while IFS=' ' read -r cmd seq raw_size _rest; do
+    [[ -n $cmd ]] || continue
+    if [[ $cmd == close ]]; then
+      if restore_fb; then
+        printf 'closed %s\n' "${seq:-0}"
+      else
+        printf 'err %s\n' "${seq:-0}"
+      fi
+      continue
+    fi
+    [[ $cmd == open || $cmd == set ]] || continue
+    [[ ${raw_size:-} =~ ^[0-9]+$ ]] || continue
+    if [[ $raw_size =~ ^0*([0-9]{1,2})$ ]]; then
+      req=$((10#${BASH_REMATCH[1]}))
+    else
+      req=20
+    fi
+    (( req > 20 )) && req=20
+    if (( req == 0 )); then
+      if restore_fb; then
+        printf 'ok %s 0\n' "$seq"
+      else
+        printf 'err %s\n' "$seq"
+      fi
+      continue
+    fi
+    if [[ $locked != true ]]; then
+      flock 9
+      locked=true
+      if ! read_saved_blur_bash; then
+        flock -u 9 || true
+        locked=false
+        printf 'err %s\n' "$seq"
+        continue
+      fi
+    fi
+    was_active=$active
+    prefix=""
+    [[ $cmd == open ]] && prefix="${layer_rule_lua}; "
+    # Mark active before calling hyprctl so a lost reply or mid-call signal
+    # restores the saved blur settings.
+    active=true
+    if run_hyprctl_eval_ok "${prefix}hl.config({ decoration = { blur = { enabled = true, size = ${req}, contrast = ${saved_contrast} } } })"; then
+      printf 'ok %s %s\n' "$seq" "$req"
+    else
+      if [[ $was_active != true ]]; then
+        restore_fb || true
+      fi
+      printf 'err %s\n' "$seq"
+    fi
+  done
+  exit 0
+fi
+
 flock 9
 
 layer_rule_installed=false
 
-IFS=$'\t' read -r saved_enabled saved_size saved_contrast < <(
-  run_hyprctl --batch -j 'getoption decoration:blur:enabled; getoption decoration:blur:size; getoption decoration:blur:contrast' |
-    jq -ser '
-      if length != 3 then error("expected three blur options") else . end
-      | [
-          (.[0]
-            | if has("bool") then .bool
-              elif has("int") then .int != 0
-              else error("missing bool or int value")
-              end
-            | tostring),
-          (.[1]
-            | if has("int") and .int != null then .int | tostring
-              else error("missing int value")
-              end),
-          (.[2]
-            | if has("float") and .float != null then .float | tostring
-              else error("missing float value")
-              end)
-        ]
-      | @tsv'
-)
+read_saved_blur_bash
 restored=false
 
 apply_saved_blur() {

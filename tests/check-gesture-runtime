@@ -9,10 +9,11 @@ trap 'rm -rf "$test_dir"' EXIT
 functions=(
   runGesture beginGestureTrack updateGestureTrack applyGestureTrack endGestureTrack releaseGestureTrack
   open openOverview showOverview switchOverviewMode runCornerAction payloadOptions appKeysFor showsOverviewMode
-  prepareOpenSurface animateMotionTo completeMotion stopGlideGate
+  requestedBackgroundBlur stopBackgroundBlurSession syncBackgroundBlurResident sendBackgroundBlurCommand requestBackgroundBlurOpen requestBackgroundBlurClose
+  prepareOpenSurface animateMotionTo completeMotion stopGlideGate checkGlideGate stopSurfaceWait checkSurfaceWait
   dismiss startDismiss beginExitMotion releaseBlurredSurface finishDismiss
 )
-objects=(gestureTrackTimeout overviewMotionAnimation glideGate)
+objects=(gestureTrackTimeout overviewMotionAnimation glideGate surfaceWaitTimeout)
 
 # Both are found by the four-space indent of the root item's members.
 extract_function() {

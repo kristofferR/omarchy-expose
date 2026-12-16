@@ -15,6 +15,11 @@ Item {
     property bool dismissNotifyShell: false
     property bool desktopAfterDismiss: false
     property int backgroundBlurReleasePhase: 0
+    property bool backgroundBlurActive: false
+    property bool backgroundBlurReady: false
+    property bool backgroundBlurStopping: false
+    property int backgroundBlurSeq: 0
+    property string backgroundBlurPendingCommand: ""
     property int activationRestoreWorkspaceId: -1
     property string filterText: ""
     property string workspaceScope: ""
@@ -39,6 +44,10 @@ Item {
     function payloadOptions() { return {}; }
     function appKeysFor() { return []; }
     function stopGlideGate() {}
+    function stopSurfaceWait() {}
+    function requestBackgroundBlurOpen() {}
+    function requestBackgroundBlurClose() {}
+    function syncBackgroundBlurResident() {}
     function closeSettings() {}
     function clearPreview() {}
     function beginExitMotion() {}

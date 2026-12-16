@@ -23,6 +23,8 @@ cat > "$test_dir/bin/hyprctl" <<'EOF'
 printf '%s %s\n' "${SESSION_ID:-test}" "$*" >> "$BLUR_TEST_LOG"
 if [[ $1 == --batch ]]; then
   printf '%s\n' '{"bool":false}' '{"int":8}' '{"float":0.9}'
+elif [[ $1 == eval ]]; then
+  printf 'ok\n'
 fi
 EOF
 chmod +x "$test_dir/bin/hyprctl"
@@ -100,4 +102,263 @@ first_restore=$(grep -n '^first .*enabled = false' "$BLUR_TEST_LOG" | cut -d: -f
 second_start=$(grep -n '^second ' "$BLUR_TEST_LOG" | head -1 | cut -d: -f1)
 [[ -n $first_restore && $first_restore -lt $second_start ]] || fail "second session started before restoration"
 flock -n 9 || fail "lock was not released after exit"
+
+# Resident mode rejects symlinks at lock_dir too.
+rmdir "$lock_dir"
+ln -s "$victim" "$lock_dir"
+if ./background-blur-session --resident </dev/null >"$test_dir/res-out" 2>"$test_dir/res-err"; then
+  fail "resident mode accepted symlink as lock directory"
+fi
+cmp -s "$victim" "$test_dir/expected" || fail "resident mode modified symlink target"
+rm "$lock_dir"
+
+# Resident mode stays idle with no lock held, locks on open, restores + unlocks
+# on close, and auto-restores on EOF if the caller crashes while blur is active.
+rm -f "$BLUR_TEST_LOG"
+mkfifo "$test_dir/res-in" "$test_dir/res-out-fifo"
+exec 6<>"$test_dir/res-in"
+exec 7<>"$test_dir/res-out-fifo"
+SESSION_ID=resident ./background-blur-session --resident <"$test_dir/res-in" >"$test_dir/res-out-fifo" 6>&- 7>&- &
+pids+=("$!")
+sleep 0.1
+[[ -d $lock_dir && ! -L $lock_dir ]] || fail "resident mode did not create lock directory"
+exec 9<"$lock_dir/."
+flock -n 9 || fail "resident mode held the lock while idle"
+flock -u 9
+[[ ! -e $BLUR_TEST_LOG ]] || fail "resident mode called hyprctl while idle"
+
+printf 'open 1 6\n' >&6
+IFS= read -r -t 5 line <&7 || fail "resident mode did not acknowledge open"
+[[ $line == "ok 1 6" ]] || fail "unexpected open reply: $line"
+if flock -n 9; then fail "resident mode did not hold lock while active"; fi
+grep -q '^resident eval .*size = 6' "$BLUR_TEST_LOG" || fail "resident mode did not apply blur size 6"
+
+printf 'set 2 10\nset 3 12\n' >&6
+IFS= read -r -t 5 line <&7 || fail "resident mode did not acknowledge set"
+while [[ $line == "ok 2 10" ]]; do
+  IFS= read -r -t 5 line <&7 || fail "resident mode did not acknowledge coalesced set"
+done
+[[ $line == "ok 3 12" ]] || fail "unexpected set reply: $line"
+
+printf 'close 4\n' >&6
+IFS= read -r -t 5 line <&7 || fail "resident mode did not acknowledge close"
+[[ $line == "closed 4" ]] || fail "unexpected close reply: $line"
+flock -n 9 || fail "resident mode did not release lock after close"
+flock -u 9
+grep -q '^resident eval .*enabled = false, size = 8' "$BLUR_TEST_LOG" || fail "resident mode did not restore blur on close"
+
+# Crash/EOF recovery: open again then drop stdin without sending close.
+rm -f "$BLUR_TEST_LOG"
+printf 'open 5 9\n' >&6
+IFS= read -r -t 5 line <&7 || fail "resident mode did not acknowledge second open"
+[[ $line == "ok 5 9" ]] || fail "unexpected second open reply: $line"
+grep -q '^resident eval .*__omarchy_expose_layer_rule_v2' "$BLUR_TEST_LOG" || fail "resident mode did not re-ensure layer rule on subsequent open"
+exec 6>&-
+wait "${pids[0]}"
+pids=()
+exec 7<&-
+grep -q '^resident eval .*enabled = false, size = 8' "$BLUR_TEST_LOG" || fail "resident mode did not restore blur on EOF"
+flock -n 9 || fail "resident mode did not release lock after EOF"
+flock -u 9
+
+# Interrupted apply recovery (Python resident): both a failed reply after apply
+# and SIGTERM mid-apply must restore the saved blur settings and release the lock.
+python3 - "$test_dir" "$(pwd)/background-blur-session" <<'PYEOF'
+import os, signal, socket, subprocess, sys, threading, time
+
+test_dir, helper = sys.argv[1], sys.argv[2]
+sig = "test-blur-sock"
+hypr_dir = os.path.join(test_dir, "runtime", "hypr", sig)
+os.makedirs(hypr_dir, exist_ok=True)
+sock_path = os.path.join(hypr_dir, ".socket.sock")
+if os.path.exists(sock_path):
+    os.unlink(sock_path)
+
+mode = {"kind": "drop_first_eval"}
+state = {"enabled": "false", "size": 8, "contrast": 0.9}
+eval_started = threading.Event()
+release_eval = threading.Event()
+stop_srv = threading.Event()
+
+srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+srv.bind(sock_path)
+srv.listen(8)
+srv.settimeout(0.1)
+
+
+def apply_lua(cmd):
+    if "enabled = true" in cmd:
+        state["enabled"] = "true"
+        for tok in cmd.split():
+            if tok.startswith("size"):
+                pass
+        import re
+        m = re.search(r"size\s*=\s*(\d+)", cmd)
+        if m:
+            state["size"] = int(m.group(1))
+    elif "enabled = false" in cmd:
+        state["enabled"] = "false"
+        import re
+        m = re.search(r"size\s*=\s*(\d+)", cmd)
+        if m:
+            state["size"] = int(m.group(1))
+
+
+def handle(conn):
+    with conn:
+        data = b""
+        while True:
+            chunk = conn.recv(4096)
+            if not chunk:
+                break
+            data += chunk
+        cmd = data.decode("utf-8", errors="replace")
+        if cmd.startswith("[[BATCH]]"):
+            resp = f'{{"bool":{state["enabled"]}}}\n{{"int":{state["size"]}}}\n{{"float":{state["contrast"]}}}\n'
+            conn.sendall(resp.encode())
+        elif cmd.startswith("eval "):
+            apply_lua(cmd)
+            if mode["kind"] == "drop_first_eval" and not mode.get("dropped") and "enabled = true" in cmd:
+                mode["dropped"] = True
+                # Simulate reply lost after Hyprland already applied blur.
+                conn.sendall(b"error: transient")
+            elif mode["kind"] == "hang_apply" and "enabled = true" in cmd:
+                eval_started.set()
+                release_eval.wait(timeout=3.0)
+                try:
+                    conn.sendall(b"ok")
+                except OSError:
+                    pass
+            else:
+                try:
+                    conn.sendall(b"ok")
+                except OSError:
+                    pass
+
+
+def serve():
+    while not stop_srv.is_set():
+        try:
+            conn, _ = srv.accept()
+        except socket.timeout:
+            continue
+        threading.Thread(target=handle, args=(conn,), daemon=True).start()
+
+
+t = threading.Thread(target=serve, daemon=True)
+t.start()
+env = os.environ.copy()
+env["XDG_RUNTIME_DIR"] = os.path.join(test_dir, "runtime")
+env["HYPRLAND_INSTANCE_SIGNATURE"] = sig
+
+try:
+    # Case 1: lost reply after apply must restore saved blur immediately.
+    proc = subprocess.Popen([helper, "--resident"], env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+    proc.stdin.write("open 1 6\n")
+    proc.stdin.flush()
+    out = proc.stdout.readline().strip()
+    assert out == "err 1", f"expected err 1, got {out!r}"
+    assert state["enabled"] == "false" and state["size"] == 8, f"blur not restored after lost reply: {state}"
+    proc.stdin.close()
+    proc.wait(timeout=5)
+
+    # Case 2: SIGTERM arriving mid-apply must restore saved blur on exit.
+    mode["kind"] = "hang_apply"
+    proc = subprocess.Popen([helper, "--resident"], env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+    proc.stdin.write("open 2 6\n")
+    proc.stdin.flush()
+    assert eval_started.wait(timeout=3.0), "apply never reached socket"
+    proc.send_signal(signal.SIGTERM)
+    proc.wait(timeout=5)
+    release_eval.set()
+    assert state["enabled"] == "false" and state["size"] == 8, f"blur not restored after mid-apply SIGTERM: {state}"
+finally:
+    stop_srv.set()
+    release_eval.set()
+    t.join(timeout=2)
+    srv.close()
+PYEOF
+
+# Interrupted apply recovery (Bash --resident fallback without python3 on PATH).
+mkdir "$test_dir/no-py-bin"
+for cmd in bash jq timeout flock grep sed tr rm mkdir sleep; do
+  ln -s "$(command -v "$cmd")" "$test_dir/no-py-bin/$cmd"
+done
+cat > "$test_dir/no-py-bin/hyprctl" <<'EOF'
+#!/bin/bash
+printf '%s %s\n' "bash-fb" "$*" >> "$BLUR_TEST_LOG"
+if [[ $1 == --batch ]]; then
+  printf '%s\n' '{"bool":false}' '{"int":8}' '{"float":0.9}'
+elif [[ $1 == eval && $* == *"enabled = true"* ]]; then
+  if [[ -n ${BLUR_TEST_EMPTY_REPLY:-} ]]; then
+    # Exit 0 with empty stdout to simulate hyprctl seeing a dropped socket reply.
+    exit 0
+  fi
+  : > "$BLUR_TEST_APPLY_READY"
+  sleep 2
+elif [[ $1 == eval ]]; then
+  printf 'ok\n'
+fi
+EOF
+chmod +x "$test_dir/no-py-bin/hyprctl"
+rm -f "$BLUR_TEST_LOG" "$test_dir/apply-ready"
+
+# Empty stdout with exit 0 from hyprctl eval must be rejected, restored, and
+# unlocked in BOTH Python CLI fallback and Bash --resident fallback.
+mkfifo "$test_dir/empty-in" "$test_dir/empty-out"
+exec 6<>"$test_dir/empty-in"
+exec 7<>"$test_dir/empty-out"
+BLUR_TEST_EMPTY_REPLY=1 PATH="$test_dir/no-py-bin" \
+  ./background-blur-session --resident <"$test_dir/empty-in" >"$test_dir/empty-out" 6>&- 7>&- &
+pids+=("$!")
+printf 'open 1 6\n' >&6
+IFS= read -r -t 5 line <&7 || fail "bash resident fallback did not reply to empty eval"
+[[ $line == "err 1" ]] || fail "bash resident fallback accepted empty eval reply: $line"
+grep -q '^bash-fb eval .*enabled = false, size = 8' "$BLUR_TEST_LOG" || fail "bash resident fallback did not restore after empty eval reply"
+flock -n 9 || fail "bash resident fallback did not release lock after empty eval reply"
+flock -u 9
+exec 6>&-
+wait "${pids[0]}"
+pids=()
+exec 7<&-
+
+rm -f "$BLUR_TEST_LOG"
+mkfifo "$test_dir/py-empty-in" "$test_dir/py-empty-out"
+exec 6<>"$test_dir/py-empty-in"
+exec 7<>"$test_dir/py-empty-out"
+BLUR_TEST_EMPTY_REPLY=1 HYPRLAND_INSTANCE_SIGNATURE="" PATH="$test_dir/no-py-bin:$PATH" \
+  ./background-blur-session --resident <"$test_dir/py-empty-in" >"$test_dir/py-empty-out" 6>&- 7>&- &
+pids+=("$!")
+printf 'open 2 6\n' >&6
+IFS= read -r -t 5 line <&7 || fail "python CLI fallback did not reply to empty eval"
+[[ $line == "err 2" ]] || fail "python CLI fallback accepted empty eval reply: $line"
+grep -q '^bash-fb eval .*enabled = false, size = 8' "$BLUR_TEST_LOG" || fail "python CLI fallback did not restore after empty eval reply"
+flock -n 9 || fail "python CLI fallback did not release lock after empty eval reply"
+flock -u 9
+exec 6>&-
+wait "${pids[0]}"
+pids=()
+exec 7<&-
+
+rm -f "$BLUR_TEST_LOG" "$test_dir/apply-ready"
+mkfifo "$test_dir/fb-in"
+exec 6<>"$test_dir/fb-in"
+BLUR_TEST_APPLY_READY="$test_dir/apply-ready" PATH="$test_dir/no-py-bin" \
+  ./background-blur-session --resident <"$test_dir/fb-in" >"$test_dir/fb-out" 6>&- &
+fb_pid=$!
+pids+=("$fb_pid")
+printf 'open 1 6\n' >&6
+for _ in {1..100}; do
+  [[ -e $test_dir/apply-ready ]] && break
+  sleep 0.02
+done
+[[ -e $test_dir/apply-ready ]] || fail "bash resident fallback did not reach apply"
+kill -TERM "$fb_pid"
+wait "$fb_pid" || true
+pids=()
+exec 6>&-
+grep -q '^bash-fb eval .*enabled = false, size = 8' "$BLUR_TEST_LOG" || fail "bash resident fallback did not restore blur on mid-apply SIGTERM"
+flock -n 9 || fail "bash resident fallback did not release lock after SIGTERM"
+flock -u 9
+
 echo "blur lock check: all checks passed"
