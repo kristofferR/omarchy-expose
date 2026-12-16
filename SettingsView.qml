@@ -1141,6 +1141,49 @@ Item {
         }
     }
 
+    // A web link at the foot of the sidebar. It opens in the browser and
+    // closes Exposé, which would otherwise cover the page.
+    component SettingsLink: Text {
+        id: settingsLink
+        required property string url
+        readonly property bool lit: activeFocus || linkMouse.containsMouse
+        Layout.maximumWidth: parent ? parent.width : implicitWidth
+        textFormat: Text.PlainText
+        wrapMode: Text.WordWrap
+        color: activeFocus ? Style.focusStateColor(Commons.Color.menu.text, Commons.Color.accent)
+            : linkMouse.containsMouse ? Style.hoverStateColor(Commons.Color.menu.text, Commons.Color.accent)
+            : Commons.Color.menu.text
+        opacity: lit ? 1 : 0.5
+        font.family: Style.font.menuFamily
+        font.pixelSize: Style.font.caption
+        font.underline: lit
+        activeFocusOnTab: true
+
+        function open() {
+            Util.execArgv(["omarchy-launch-browser", settingsLink.url]);
+            settingsView.controller.dismiss();
+        }
+
+        Keys.onPressed: function (event) {
+            if (settingsView.controller.handleSettingsNavigation(event))
+                return;
+            if (event.key !== Qt.Key_Space && event.key !== Qt.Key_Return && event.key !== Qt.Key_Enter) {
+                event.accepted = false;
+                return;
+            }
+            settingsLink.open();
+            event.accepted = true;
+        }
+
+        MouseArea {
+            id: linkMouse
+            anchors.fill: parent
+            hoverEnabled: true
+            cursorShape: Qt.PointingHandCursor
+            onClicked: settingsLink.open()
+        }
+    }
+
     anchors.fill: parent
 
     function availableFocusItems(candidates) {
@@ -1173,7 +1216,8 @@ Item {
             [hotCornerToggle, hotCornerTopLeftAction, hotCornerTopLeftCommand, hotCornerTopRightAction, hotCornerTopRightCommand, hotCornerBottomLeftAction, hotCornerBottomLeftCommand, hotCornerBottomRightAction, hotCornerBottomRightCommand, hotCornerAllDisplaysToggle, hotCornerIgnoreFullscreenToggle, hotCornerDelaySlider].concat(settingsView.gestureFocusItems()),
             [motionAnimateButton, animationStyleChoices, animationSameSpeedToggle, slideDirectionChoices, slideDirectionInChoices, slideDirectionOutChoices, animationSpeedSlider, animationInSlider, animationOutSlider, gestureFollowsFingersToggle]
         ];
-        return settingsView.availableFocusItems([categoryButton].concat(controls[settingsView.controller.settingsCategoryIndex] || []));
+        return settingsView.availableFocusItems([categoryButton].concat(controls[settingsView.controller.settingsCategoryIndex] || [],
+            [githubLink, marketplaceLink, sponsorLink]));
     }
 
     // The gesture grid's dropdowns row by row, then their command fields.
@@ -1330,6 +1374,7 @@ Item {
                     Layout.preferredHeight: settingsDialog.narrow ? Style.space(52) * settingsView.navigationRows : 0
 
                     GridLayout {
+                        id: categoryGrid
                         anchors.top: parent.top
                         anchors.left: parent.left
                         anchors.right: parent.right
@@ -1360,6 +1405,60 @@ Item {
                                 }
                                 onEntered: settingsView.hostWindow.focusFirstSettingsControl()
                             }
+                        }
+                    }
+
+                    // The version and where to star, heart, or sponsor Exposé,
+                    // in the sidebar's free space. Left out of the narrow
+                    // layout, and faded out and disabled rather than hidden in
+                    // a sidebar too short to hold it: a hidden layout loses
+                    // its height, so it would always seem to fit again.
+                    ColumnLayout {
+                        id: aboutLinks
+                        readonly property string version: String((settingsView.controller.manifest
+                            && settingsView.controller.manifest.version) || "")
+                        readonly property bool fits: parent.height - categoryGrid.height - Style.space(36) >= implicitHeight
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.bottom: parent.bottom
+                        anchors.leftMargin: Style.space(24)
+                        anchors.rightMargin: Style.space(18)
+                        anchors.bottomMargin: Style.space(18)
+                        visible: !settingsDialog.narrow
+                        enabled: fits
+                        opacity: fits ? 1 : 0
+                        spacing: Style.spacing.xs
+
+                        Text {
+                            Layout.fillWidth: true
+                            Layout.bottomMargin: Style.spacing.xs
+                            visible: aboutLinks.version !== ""
+                            text: settingsView.tr("settings.about.version").arg(aboutLinks.version)
+                            textFormat: Text.PlainText
+                            elide: Text.ElideRight
+                            color: Commons.Color.menu.text
+                            opacity: 0.5
+                            font.family: Style.font.menuFamily
+                            font.pixelSize: Style.font.caption
+                            font.bold: true
+                        }
+
+                        SettingsLink {
+                            id: githubLink
+                            text: settingsView.tr("settings.about.star")
+                            url: "https://github.com/kristofferR/omarchy-expose"
+                        }
+
+                        SettingsLink {
+                            id: marketplaceLink
+                            text: settingsView.tr("settings.about.heart")
+                            url: "https://plugins.omarchy.org/plugin.html?id=expose.window-overview"
+                        }
+
+                        SettingsLink {
+                            id: sponsorLink
+                            text: settingsView.tr("settings.about.sponsor")
+                            url: "https://github.com/sponsors/kristofferR"
                         }
                     }
 

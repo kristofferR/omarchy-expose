@@ -20,6 +20,7 @@ ShellRoot {
         id: controller
         readonly property alias windowBorders: windowBorders
         property var strings: catalogStrings
+        property var manifest: ({ version: "7.1.0" })
         property int settingsCategoryIndex: 0
         property bool settingsOpen: true
         property bool footerHideConfirmationOpen: false
@@ -221,8 +222,10 @@ ShellRoot {
         // all displays, ignore fullscreen, delay, then seven gesture actions
         // (three-finger swipe up is in use) and four-finger pinch's command.
         // Page 5 ends with the gestures-follow-fingers toggle.
+        // The wide layout ends every page with the sidebar's three links.
+        var links = index < 6 ? 3 : 0;
         var expectedCounts = [5, 8, 3, 5, 18, 9];
-        require(items.length === expectedCounts[index % 6], "focusable controls on page " + index);
+        require(items.length === expectedCounts[index % 6] + links, "focusable controls on page " + index);
         settings.focusSettingsCategory();
         require(items[0].activeFocus, "category focus on page " + index);
         require(settings.holdsFocus(), "settings report their own focus on page " + index);
@@ -236,6 +239,12 @@ ShellRoot {
             require(items[i].activeFocus, "forward focus on page " + index + " control " + i);
             var page = items[i].parent;
             while (page && !(page instanceof Flickable)) page = page.parent;
+            if (i >= items.length - links) {
+                var link = items[i].mapToItem(settings, 0, 0), category = items[0].mapToItem(settings, 0, 0);
+                require(page === null && link.x >= category.x && link.x + items[i].width <= category.x + items[0].width,
+                    "link fits the sidebar on page " + index);
+                continue;
+            }
             require(page !== null, "control belongs to a scrollable page");
             var point = items[i].mapToItem(page, 0, 0);
             require(point.y >= -1 && point.y + items[i].height <= page.height + 1, "focused control is visible on page " + index);
@@ -247,14 +256,14 @@ ShellRoot {
         require(items[items.length - 1].activeFocus, "Backtab wraps to the last control on page " + index);
         if (index % 6 === 4) {
             controller.hotCornerEnabled = false;
-            require(settings.settingsFocusItems().length === 10, "disabled hot corner controls are skipped, gestures stay");
+            require(settings.settingsFocusItems().length === 10 + links, "disabled hot corner controls are skipped, gestures stay");
             controller.hotCornerEnabled = true;
         }
         if (index % 6 === 5) {
             controller.separateTiming = false;
-            require(settings.settingsFocusItems().length === 7, "linked Slide hides separate controls");
+            require(settings.settingsFocusItems().length === 7 + links, "linked Slide hides separate controls");
             controller.animationStyle = "original";
-            require(settings.settingsFocusItems().length === 6, "non-Slide hides directions");
+            require(settings.settingsFocusItems().length === 6 + links, "non-Slide hides directions");
             controller.animationStyle = "slide";
             controller.separateTiming = true;
         }
