@@ -364,7 +364,10 @@ Ui.BorderSurface {
             // both the 130 ms fade-in and fade-out transitions.
             Loader {
                 id: liftGlowLoader
-                property bool used: card.lifted
+                // Set imperatively, never bound: a binding would drop the glow
+                // without its fade-out when the card it starts on is deselected.
+                property bool used: false
+                Component.onCompleted: used = card.lifted
                 Connections {
                     target: card
                     function onLiftedChanged() {
