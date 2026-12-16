@@ -44,7 +44,6 @@ Item {
     function payloadOptions() { return {}; }
     function appKeysFor() { return []; }
     function stopGlideGate() {}
-    function stopSurfaceWait() {}
     function requestBackgroundBlurOpen() {}
     function requestBackgroundBlurClose() {}
     function syncBackgroundBlurResident() {}

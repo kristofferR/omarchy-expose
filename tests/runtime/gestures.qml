@@ -34,12 +34,8 @@ Item {
     readonly property bool glideMotion: root.glideStyle && !root.glideFading
     property bool glideFading: false
     property bool glideGateActive: false
-    property bool surfaceWaitActive: false
     property bool surfacesConfigured: true
-    onSurfacesConfiguredChanged: {
-        root.checkGlideGate();
-        root.checkSurfaceWait();
-    }
+    onSurfacesConfiguredChanged: root.checkGlideGate()
     property int glideCapturesWaiting: 0
     onGlideCapturesWaitingChanged: root.checkGlideGate()
     property var glideLandingTop: null
@@ -292,18 +288,15 @@ Item {
             verifyOpen();
         }
 
-        function test_nonGlideWaitsForConfiguredSurfaceThenCatchesUp() {
+        // Only Glide waits for its surface; other styles start moving at once.
+        function test_nonGlideFollowsFingersBeforeSurfaceIsConfigured() {
             root.animationStyle = "fade";
             root.surfacesConfigured = false;
             root.runGesture("3-up");
-            tryCompare(root, "surfaceWaitActive", true);
+            tryCompare(root, "opened", true);
             move("3-up", 150);
-            wait(50);
-            compare(root.surfaceWaitActive, true);
-            compare(root.motionProgress, 0);
-            root.surfacesConfigured = true;
-            compare(root.surfaceWaitActive, false);
             fuzzyCompare(root.motionProgress, 0.5, 0.001);
+            root.surfacesConfigured = true;
             move("3-up", 240);
             rest();
             lift("3-up", false);

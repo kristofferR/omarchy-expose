@@ -10,10 +10,10 @@ functions=(
   runGesture beginGestureTrack updateGestureTrack applyGestureTrack endGestureTrack releaseGestureTrack
   open openOverview showOverview switchOverviewMode runCornerAction payloadOptions appKeysFor showsOverviewMode
   requestedBackgroundBlur stopBackgroundBlurSession syncBackgroundBlurResident sendBackgroundBlurCommand requestBackgroundBlurOpen requestBackgroundBlurClose
-  prepareOpenSurface animateMotionTo completeMotion stopGlideGate checkGlideGate stopSurfaceWait checkSurfaceWait
+  prepareOpenSurface animateMotionTo completeMotion stopGlideGate checkGlideGate
   dismiss startDismiss beginExitMotion releaseBlurredSurface finishDismiss
 )
-objects=(gestureTrackTimeout overviewMotionAnimation glideGate surfaceWaitTimeout)
+objects=(gestureTrackTimeout overviewMotionAnimation glideGate)
 
 # Both are found by the four-space indent of the root item's members.
 extract_function() {

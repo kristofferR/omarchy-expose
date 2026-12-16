@@ -323,7 +323,7 @@ Item {
     // opening still waiting for its surface catches up when it gets there.
     function applyGestureTrack() {
         var track = root.gestureTrack;
-        if (!track || !root.opened || !root.surfaceMounted || root.glideGateActive || root.surfaceWaitActive)
+        if (!track || !root.opened || !root.surfaceMounted || root.glideGateActive)
             return;
         overviewMotionAnimation.stop();
         // Short of settled, so the cards keep their motion until the fingers lift.
@@ -347,7 +347,7 @@ Item {
         root.gestureTrack = null;
         gestureTrackTimeout.stop();
         // An opening still on its way to the screen animates in by itself.
-        if (root.opened && root.surfaceMounted && !root.glideGateActive && !root.surfaceWaitActive)
+        if (root.opened && root.surfaceMounted && !root.glideGateActive)
             root.animateMotionTo(1);
     }
 
@@ -360,7 +360,7 @@ Item {
             return;
         root.gestureTrack = null;
         gestureTrackTimeout.stop();
-        if (root.opened && root.surfaceMounted && !root.glideGateActive && !root.surfaceWaitActive)
+        if (root.opened && root.surfaceMounted && !root.glideGateActive)
             root.animateMotionTo(1);
     }
 
@@ -515,10 +515,6 @@ Item {
     // show their windows; the first frames otherwise take long enough that
     // the animation would start halfway, over empty previews.
     property bool glideGateActive: false
-    // Non-Glide styles also wait for the first post-configure fullscreen swap
-    // before ticking motionProgress so 1x1 animation ticks do not contend with
-    // Wayland configure and the opening animation plays in full from frame 0.
-    property bool surfaceWaitActive: false
     // The window chosen to close onto. It is focused as soon as the overview
     // lets go of the keyboard, so its preview lands on top of its own kind.
     property var glideLandingTop: null
@@ -581,7 +577,6 @@ Item {
     // the cursor to where it already is runs that pick again, as mapping did.
     onSurfacesConfiguredChanged: {
         root.checkGlideGate();
-        root.checkSurfaceWait();
         if (root.surfacesConfigured && root.opened)
             Hyprland.dispatch("(function() local p = hl.get_cursor_pos(); hl.dispatch(hl.dsp.cursor.move({ x = p.x, y = p.y })) end)");
     }
@@ -793,7 +788,6 @@ Item {
 
     function startDismiss(notifyShell, replay) {
         root.stopGlideGate();
-        root.stopSurfaceWait();
         // However it closes, an overview the fingers held part way has never
         // settled; see beginExitMotion.
         var followed = !!root.gestureTrack;
@@ -1153,9 +1147,6 @@ Item {
                 glideGate.reset();
                 glideGate.start();
                 root.checkGlideGate();
-            } else if (!Style.reduceMotion && !root.surfacesConfigured) {
-                root.surfaceWaitActive = true;
-                surfaceWaitTimeout.restart();
             } else {
                 root.animateMotionTo(1);
             }
@@ -1165,7 +1156,6 @@ Item {
 
     function animateMotionTo(target) {
         root.stopGlideGate();
-        root.stopSurfaceWait();
         var next = target >= 0.5 ? 1 : 0;
         overviewMotionAnimation.stop();
         // An opening that follows the fingers waits on them, not on a clock.
@@ -2575,25 +2565,6 @@ Item {
     function stopGlideGate() {
         glideGate.stop();
         root.glideGateActive = false;
-    }
-
-    function stopSurfaceWait() {
-        surfaceWaitTimeout.stop();
-        root.surfaceWaitActive = false;
-    }
-
-    function checkSurfaceWait() {
-        if (root.surfaceWaitActive && root.surfacesConfigured)
-            root.animateMotionTo(1);
-    }
-
-    Timer {
-        id: surfaceWaitTimeout
-        interval: 300
-        onTriggered: {
-            if (root.surfaceWaitActive)
-                root.animateMotionTo(1);
-        }
     }
 
     function checkGlideGate() {
