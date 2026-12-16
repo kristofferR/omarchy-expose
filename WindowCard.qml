@@ -36,7 +36,11 @@ Ui.BorderSurface {
     readonly property bool inLayout: slot >= 0
     // The close button is its own hover target, so the card counts as
     // hovered while the pointer is on it too.
-    property bool hovered: cardMouse.enabled && (cardMouse.containsMouse || closeHover.hovered)
+    property bool closeHovered: false
+    property bool hovered: cardMouse.enabled && (cardMouse.containsMouse || card.closeHovered)
+    readonly property bool closeButtonOnRight: card.controller.closeButtonSide !== "left"
+    readonly property bool closeButtonShown: card.controller.closeButton && card.hovered
+        && card.controller.motionSettled && !card.previewOnThisScreen && !card.dragging
     onHoveredChanged: {
         if (card.hovered) {
             if (card.acceptsKeyboard) {
@@ -201,13 +205,19 @@ Ui.BorderSurface {
         : null
     readonly property real glideChrome: card.glideActive ? GlideMotion.chromeOpacity(card.glideProgress) : 1
     // How much larger than the grid the preview is drawn at most, so its
-    // texture is rendered big enough not to look soft on the way.
-    readonly property real glideTextureScale: card.glideActive && card.glideStart && card.glideFinal
-        ? Math.min(8, Math.max(1, card.glideStart.width / card.glideFinal.width, card.glideStart.height / card.glideFinal.height))
+    // texture is rendered big enough not to look soft on the way. Reads
+    // previewFrame directly so glideFinal's per-frame updates do not retrigger it.
+    readonly property real glideTextureScale: card.glideActive && card.glideStart && previewFrame.width > 0 && previewFrame.height > 0
+        ? Math.min(8, Math.max(1, card.glideStart.width / previewFrame.width, card.glideStart.height / previewFrame.height))
         : 1
-    // Counted by the overview, which waits for these before Glide starts.
-    readonly property bool glideCaptureWaiting: card.controller.glideGateActive && card.inLayout
-        && capture.source !== null && !capture.hasContent
+    // Counted by the overview, which waits for on-screen captures before Glide
+    // starts. Off-workspace and minimized windows fade in from opacity 0 and
+    // off-screen windows never capture, so they do not hold up the opening.
+    readonly property bool glideNeedsCapture: card.inLayout && !card.offScreen
+        && capture.source !== null
+        && card.controller.glideStartRectFor(card.modelData, card.screenName) !== null
+    readonly property bool glideCaptureWaiting: card.controller.glideGateActive
+        && card.glideNeedsCapture && !capture.hasContent
     property bool glideCaptureCounted: false
     onGlideCaptureWaitingChanged: card.countGlideCapture(card.glideCaptureWaiting)
     Component.onDestruction: card.countGlideCapture(false)
@@ -348,32 +358,35 @@ Ui.BorderSurface {
             Layout.fillWidth: true
             Layout.fillHeight: true
 
-            // Lift's glow behind the selected preview. Its blur layer exists
-            // only while it shows.
-            Rectangle {
+            // Lift's glow behind the selected preview. Loaded only in lift
+            // selection mode so outline mode creates no extra blur effect.
+            Loader {
                 anchors.fill: previewFrame
                 anchors.margins: -Style.space(4)
-                radius: previewFrame.radius + Style.space(4)
-                color: Commons.Color.accent
-                opacity: card.lifted ? 0.85 * card.glideChrome : 0
-                visible: opacity > 0
-                layer.enabled: visible
-                layer.effect: MultiEffect {
-                    blurEnabled: true
-                    blur: 1
-                    blurMax: 48
-                    autoPaddingEnabled: true
-                }
+                active: card.liftSelection
+                sourceComponent: Component {
+                    Rectangle {
+                        radius: previewFrame.radius + Style.space(4)
+                        color: Commons.Color.accent
+                        opacity: card.lifted ? 0.85 * card.glideChrome : 0
+                        visible: opacity > 0
+                        layer.enabled: visible
+                        layer.effect: MultiEffect {
+                            blurEnabled: true
+                            blur: 1
+                            blurMax: 48
+                            autoPaddingEnabled: true
+                        }
 
-                Behavior on opacity {
-                    enabled: card.controller.motionSettled
+                        Behavior on opacity {
+                            enabled: card.controller.motionSettled
 
-                    NumberAnimation {
-                        duration: card.controller.previewFadeDuration
+                            NumberAnimation {
+                                duration: card.controller.previewFadeDuration
+                            }
+                        }
                     }
-
                 }
-
             }
 
             Rectangle {
@@ -482,7 +495,7 @@ Ui.BorderSurface {
                 anchors.margins: Style.spacing.sm
                 z: 6
                 // The close button takes this corner while it shows.
-                visible: card.liftSelection && card.focusedWindow && !(closeButton.visible && closeButton.onRight)
+                visible: card.liftSelection && card.focusedWindow && !(card.closeButtonShown && card.closeButtonOnRight)
                 opacity: card.glideChrome
                 width: Style.space(12)
                 height: width
@@ -492,49 +505,53 @@ Ui.BorderSurface {
                 border.width: Style.space(2)
             }
 
-            // Closes the window under the pointer. Its TapHandler takes the
-            // press, so a click here never reaches the card.
-            Ui.BorderSurface {
-                id: closeButton
-                readonly property bool lit: closeHover.hovered
-                readonly property bool onRight: card.controller.closeButtonSide !== "left"
+            // Closes the window under the pointer. Loaded only while hovered so
+            // launch never instantiates a BorderSurface and Repeater per card.
+            Loader {
                 anchors.top: previewFrame.top
-                anchors.left: onRight ? undefined : previewFrame.left
-                anchors.right: onRight ? previewFrame.right : undefined
+                anchors.left: card.closeButtonOnRight ? undefined : previewFrame.left
+                anchors.right: card.closeButtonOnRight ? previewFrame.right : undefined
                 anchors.margins: Style.spacing.sm
                 z: 6
-                visible: card.controller.closeButton && card.hovered && card.controller.motionSettled
-                    && !card.previewOnThisScreen && !card.dragging
-                width: Style.space(28)
-                height: width
-                radius: Math.min(width / 2, previewFrame.radius)
-                color: closeButton.lit ? Commons.Color.accent : Commons.Color.menu.background
-                borderSpec: closeButton.lit
-                    ? card.controller.windowBorders.activeSpec
-                    : card.controller.windowBorders.inactiveSpec
+                active: card.closeButtonShown
+                sourceComponent: Component {
+                    Ui.BorderSurface {
+                        id: closeButton
+                        readonly property bool lit: closeHover.hovered
+                        width: Style.space(28)
+                        height: width
+                        radius: Math.min(width / 2, previewFrame.radius)
+                        color: closeButton.lit ? Commons.Color.accent : Commons.Color.menu.background
+                        borderSpec: closeButton.lit
+                            ? card.controller.windowBorders.activeSpec
+                            : card.controller.windowBorders.inactiveSpec
+                        Component.onDestruction: card.closeHovered = false
 
-                Repeater {
-                    model: [45, -45]
+                        Repeater {
+                            model: [45, -45]
 
-                    Rectangle {
-                        required property int modelData
-                        anchors.centerIn: parent
-                        width: closeButton.width * 0.42
-                        height: Math.max(1, Style.space(2))
-                        radius: height / 2
-                        rotation: modelData
-                        color: closeButton.lit ? Commons.Color.background : Commons.Color.menu.text
+                            Rectangle {
+                                required property int modelData
+                                anchors.centerIn: parent
+                                width: closeButton.width * 0.42
+                                height: Math.max(1, Style.space(2))
+                                radius: height / 2
+                                rotation: modelData
+                                color: closeButton.lit ? Commons.Color.background : Commons.Color.menu.text
+                            }
+                        }
+
+                        HoverHandler {
+                            id: closeHover
+                            cursorShape: Qt.PointingHandCursor
+                            onHoveredChanged: card.closeHovered = hovered
+                        }
+
+                        TapHandler {
+                            gesturePolicy: TapHandler.ReleaseWithinBounds
+                            onTapped: card.controller.requestClose(card.modelData)
+                        }
                     }
-                }
-
-                HoverHandler {
-                    id: closeHover
-                    cursorShape: Qt.PointingHandCursor
-                }
-
-                TapHandler {
-                    gesturePolicy: TapHandler.ReleaseWithinBounds
-                    onTapped: card.controller.requestClose(card.modelData)
                 }
             }
 
@@ -675,7 +692,7 @@ Ui.BorderSurface {
 
         RowLayout {
             spacing: Style.spacing.md
-            layer.enabled: true
+            layer.enabled: card.glideChrome > 0
             layer.effect: BackdropShadow {}
 
             FooterIcon { iconSize: 30 }
@@ -724,7 +741,7 @@ Ui.BorderSurface {
 
         ColumnLayout {
             spacing: 0
-            layer.enabled: true
+            layer.enabled: card.glideChrome > 0
             layer.effect: BackdropShadow {}
 
             RowLayout {

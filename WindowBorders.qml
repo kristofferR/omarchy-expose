@@ -39,10 +39,16 @@ QtObject {
             var width = values["general:border_size"].int;
             if (typeof width !== "number" || !isFinite(width) || width < 0)
                 return;
+            var active = root.gradientColors(values["general:col.active_border"].gradient);
+            var inactive = root.gradientColors(values["general:col.inactive_border"].gradient);
+            if (root.snapshot.width === width
+                    && root.snapshot.active === active
+                    && root.snapshot.inactive === inactive)
+                return;
             root.snapshot = {
                 width: width,
-                active: root.gradientColors(values["general:col.active_border"].gradient),
-                inactive: root.gradientColors(values["general:col.inactive_border"].gradient)
+                active: active,
+                inactive: inactive
             };
         } catch (error) {
             // A failed query must not replace the last known compositor state.

@@ -10,11 +10,37 @@ Rectangle {
     // blur's copies stay as they are whatever this is.
     property real blurStrength: 1
     property real pixelRatio: 1
-    // Ready once everything drawn is loaded: the wallpaper, and with blur also
-    // every copy the blur is drawn from (they load separately, even though
-    // they share one decoded image).
-    readonly property bool ready: wallpaper.status === Image.Ready
-        && (root.blur <= 0 || root.tilesReady === mirrors.count && mirrors.count > 0)
+    readonly property bool sharpReady: wallpaper.status === Image.Ready
+    readonly property bool blurReady: root.tilesReady === mirrors.count && mirrors.count > 0
+    // Only decode the full-resolution sharp wallpaper once unblurred mode has
+    // been requested, keeping it loaded afterward so toggling blur off in
+    // Settings stays instant without stalling blurred openings or wasting RAM.
+    property bool sharpRequested: root.blur <= 0
+    // Keep the blurred backdrop visible across the first blur->0 transition
+    // until the sharp decode completes, so the solid base colour never flashes.
+    property bool keepBlurTiles: root.blur > 0
+    property real heldBlur: root.blur
+    readonly property bool showingBlur: root.blur > 0 || root.keepBlurTiles
+    // Ready once everything currently drawn is loaded: the sharp wallpaper when
+    // unblurred (or the held blur while sharp finishes decoding), or every
+    // mirrored copy the blur is drawn from when blurred.
+    readonly property bool ready: root.blur <= 0
+        ? (root.sharpReady || (root.keepBlurTiles && root.blurReady))
+        : root.blurReady
+    onBlurChanged: {
+        if (root.blur <= 0) {
+            root.sharpRequested = true;
+            if (root.sharpReady || !root.loadSource)
+                root.keepBlurTiles = false;
+        } else {
+            root.heldBlur = root.blur;
+            root.keepBlurTiles = true;
+        }
+    }
+    onLoadSourceChanged: {
+        if (root.blur <= 0 && !root.loadSource)
+            root.keepBlurTiles = false;
+    }
     property int tilesReady: 0
     function countTiles() {
         var ready = 0;
@@ -30,11 +56,6 @@ Rectangle {
     color: "#101315"
     clip: true
 
-    // With blur, the blur samples a blur radius past every edge. Mirrored
-    // copies of the wallpaper fill that margin, so the edges blur into
-    // wallpaper rather than the base colour, while the wallpaper itself keeps
-    // the desktop's crop and scale. The clip hides the margin.
-    readonly property real bleed: root.blur > 0 ? effect.blurMax : 0
     // Loaded only once laid out: an empty sourceSize would decode the
     // wallpaper at full resolution first, and opening would wait on that.
     // At a fixed size the decoded image is also cached across openings, and
@@ -45,22 +66,36 @@ Rectangle {
     // difference, and every opening uploads them to the GPU anew, which at a
     // large display's full size held up the first frames of the opening.
     readonly property size blurDecodeSize: Qt.size(Math.ceil(root.decodeSize.width / 2), Math.ceil(root.decodeSize.height / 2))
+    // On desktop displays, run the MultiEffect blur FBO at half logical size so
+    // it matches blurDecodeSize 1:1 and shades 4x fewer pixels per frame. Small
+    // views stay at 1:1 so sub-pixel crop edges remain exact.
+    readonly property real blurScale: root.decodeSize.width > 1280 ? 0.5 : 1
+    // With blur, the blur samples a blur radius past every edge. Mirrored
+    // copies of the wallpaper fill that margin, so the edges blur into
+    // wallpaper rather than the base colour, while the wallpaper itself keeps
+    // the desktop's crop and scale. The clip hides the margin.
+    readonly property real bleed: root.showingBlur ? effect.blurMax : 0
+    readonly property real blurTileWidth: root.width * root.blurScale
+    readonly property real blurTileHeight: root.height * root.blurScale
 
     Image {
         id: wallpaper
         anchors.fill: parent
-        source: root.loadSource
+        source: root.sharpRequested ? root.loadSource : ""
         sourceSize: root.decodeSize
         fillMode: Image.PreserveAspectCrop
         asynchronous: true
-        visible: root.blur <= 0
+        visible: root.blur <= 0 && (root.sharpReady || !root.keepBlurTiles)
+        onStatusChanged: {
+            if ((status === Image.Ready || status === Image.Error) && root.blur <= 0)
+                root.keepBlurTiles = false;
+        }
     }
 
-    // Keeps the blur's smaller image decoded while there is no blur, as the
-    // sharp one above stays loaded under a blur: Qt drops an unreferenced image
-    // from its cache, and turning the blur on or off would wait on a decode.
+    // Keeps the blur's smaller image decoded while sharp mode is shown, so
+    // turning blur on in Settings does not wait on a decode.
     Image {
-        source: root.loadSource
+        source: root.blur <= 0 ? root.loadSource : ""
         sourceSize: root.blurDecodeSize
         fillMode: Image.PreserveAspectCrop
         asynchronous: true
@@ -69,17 +104,15 @@ Rectangle {
 
     Item {
         id: padded
-        x: -root.bleed
-        y: -root.bleed
-        width: root.width + 2 * root.bleed
-        height: root.height + 2 * root.bleed
+        width: root.blurTileWidth + 2 * root.bleed
+        height: root.blurTileHeight + 2 * root.bleed
         visible: false
 
         // The wallpaper in the middle, and a copy mirrored across each edge
         // and corner.
         Repeater {
             id: mirrors
-            model: root.blur > 0 ? 9 : 0
+            model: root.showingBlur ? 9 : 0
             onItemAdded: root.countTiles()
             onItemRemoved: root.countTiles()
 
@@ -87,10 +120,10 @@ Rectangle {
                 required property int index
                 readonly property int column: index % 3 - 1
                 readonly property int row: Math.floor(index / 3) - 1
-                x: root.bleed + column * root.width
-                y: root.bleed + row * root.height
-                width: root.width
-                height: root.height
+                x: root.bleed + column * root.blurTileWidth
+                y: root.bleed + row * root.blurTileHeight
+                width: root.blurTileWidth
+                height: root.blurTileHeight
                 source: root.loadSource
                 sourceSize: root.blurDecodeSize
                 fillMode: Image.PreserveAspectCrop
@@ -98,8 +131,8 @@ Rectangle {
                 clip: true
                 onStatusChanged: root.countTiles()
                 transform: Scale {
-                    origin.x: root.width / 2
-                    origin.y: root.height / 2
+                    origin.x: root.blurTileWidth / 2
+                    origin.y: root.blurTileHeight / 2
                     xScale: column === 0 ? 1 : -1
                     yScale: row === 0 ? 1 : -1
                 }
@@ -109,13 +142,18 @@ Rectangle {
 
     MultiEffect {
         id: effect
-        anchors.fill: padded
+        x: -root.bleed / root.blurScale
+        y: -root.bleed / root.blurScale
+        width: padded.width
+        height: padded.height
+        scale: 1 / root.blurScale
+        transformOrigin: Item.TopLeft
         source: padded
-        visible: root.ready && root.blur > 0
+        visible: root.showingBlur && root.blurReady && !(root.blur <= 0 && root.sharpReady)
         blurEnabled: true
         // Close to Hyprland's blur of the desktop at the same setting.
-        blurMax: 64
-        blur: Math.max(0, Math.min(1, root.blur / 20)) * root.blurStrength
+        blurMax: Math.max(1, Math.round(64 * root.blurScale))
+        blur: Math.max(0, Math.min(1, (root.blur > 0 ? root.blur : root.heldBlur) / 20)) * root.blurStrength
         autoPaddingEnabled: false
     }
 }

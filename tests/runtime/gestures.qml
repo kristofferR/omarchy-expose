@@ -34,6 +34,7 @@ Item {
     readonly property bool glideMotion: root.glideStyle && !root.glideFading
     property bool glideFading: false
     property bool glideGateActive: false
+    property bool surfacesConfigured: true
     property int glideCapturesWaiting: 0
     property var glideLandingTop: null
     property var glideLandingWorkspaces: ({})
@@ -242,6 +243,24 @@ Item {
             move("3-up", 150);
             compare(root.motionProgress, 0);
             root.glideCapturesWaiting = 0;
+            tryCompare(root, "glideGateActive", false);
+            fuzzyCompare(root.motionProgress, 0.5, 0.001);
+            move("3-up", 240);
+            rest();
+            lift("3-up", false);
+            verifyOpen();
+        }
+
+        function test_glideWaitsForConfiguredSurface() {
+            root.animationStyle = "glide";
+            root.surfacesConfigured = false;
+            root.runGesture("3-up");
+            tryCompare(root, "glideGateActive", true);
+            move("3-up", 150);
+            wait(50);
+            compare(root.glideGateActive, true);
+            compare(root.motionProgress, 0);
+            root.surfacesConfigured = true;
             tryCompare(root, "glideGateActive", false);
             fuzzyCompare(root.motionProgress, 0.5, 0.001);
             move("3-up", 240);

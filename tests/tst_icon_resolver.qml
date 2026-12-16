@@ -55,4 +55,32 @@ TestCase {
         verify(entry !== null);
         compare(entry.id, "Carrier");
     }
+
+    function test_indexMatchesFindEntryAcrossCandidates() {
+        var index = IconResolver.buildIndex(entries);
+        compare(IconResolver.findInIndex(index, ["t3code"]).icon, "t3code-nightly");
+        compare(IconResolver.findInIndex(index, ["CARRIER"]).icon, "carrier");
+        compare(IconResolver.findInIndex(index, ["hidden-app"]), null);
+        compare(IconResolver.findInIndex(index, ["chat"]), null);
+        compare(IconResolver.findInIndex(index, ["Visual Studio Code"]).icon, "vscode");
+    }
+
+    function test_indexMatchesFindEntryForSpecialKeysAndEmptyCandidates() {
+        var specialEntries = [
+            {id: "proto-app", name: "__proto__", startupClass: "__proto__", icon: "proto-icon"},
+            {id: "ctor-app", name: "constructor", startupClass: "toString", icon: "ctor-icon"},
+            {id: "", name: "Empty ID", startupClass: "", icon: "empty-id-icon"}
+        ];
+        var index = IconResolver.buildIndex(specialEntries);
+        var cases = [
+            ["__proto__"],
+            ["constructor"],
+            ["toString"],
+            [""],
+            [".desktop"],
+            ["valueOf"]
+        ];
+        for (var i = 0; i < cases.length; i++)
+            compare(IconResolver.findInIndex(index, cases[i]), IconResolver.findEntry(specialEntries, cases[i]));
+    }
 }

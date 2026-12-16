@@ -77,6 +77,30 @@ TestCase {
         verify(backdrop.ready, "without blur only the wallpaper itself counts");
     }
 
+    function test_turningBlurOffStaysReadyWhileSharpDecodes() {
+        var dynamicBackdrop = createTemporaryObject(dynamicBackdropComponent, testCase, {
+            width: 100,
+            height: 60,
+            color: "#102030",
+            blur: 12,
+            source: svg('<rect width="100" height="60" fill="red"/>', 100, 60)
+        });
+        verify(dynamicBackdrop !== null);
+        tryCompare(dynamicBackdrop, "ready", true);
+        verify(!dynamicBackdrop.sharpRequested, "blurred startup skips full-size sharp decode");
+        dynamicBackdrop.blur = 0;
+        verify(dynamicBackdrop.ready, "ready does not drop while sharp wallpaper decodes");
+        tryCompare(dynamicBackdrop, "sharpReady", true);
+        verify(dynamicBackdrop.ready, "remains ready after sharp wallpaper finishes");
+        var image = grabImage(dynamicBackdrop);
+        compare(image.pixel(50, 30), Qt.color("red"));
+    }
+
+    Component {
+        id: dynamicBackdropComponent
+        WallpaperBackdrop {}
+    }
+
     // The offscreen test platform draws no MultiEffect blur, so these
     // checks run only where Qt renders on a GPU.
     function grabBlurred() {
