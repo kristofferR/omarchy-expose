@@ -70,6 +70,7 @@ ShellRoot {
         property var selectedToplevel: null
         property var hoveredToplevel: null
         property var originToplevel: null
+        property var closingDeadToplevels: []
         property bool opened: false
         property bool surfaceMounted: false
         property int windowFooterHeight: 40
@@ -314,9 +315,11 @@ ShellRoot {
         controller.displays = controller.displays.slice(0, 1);
         require(strip.shownScreenName === "left" && strip.displayRowHeight === 0, "an unplugged display hands the strip back, without a display row");
     }
+    property var savedCardRect: Qt.rect(0, 0, 1, 1)
+    property int latchedGlideW: 0
     // A card in Glide's flight, without a capture frame: it grows in place,
     // faded, with its titles hidden, and is untouched once landed.
-    function checkGlideCard() {
+    function startGlideCardCheck() {
         controller.glideMotion = true;
         controller.motionSettled = false;
         controller.motionProgress = 0.5;
@@ -327,7 +330,39 @@ ShellRoot {
         controller.motionProgress = 1;
         controller.motionSettled = true;
         require(card.glideRect === null && card.glideChrome === 1 && card.opacity === 1, "a landed card is left as it was");
+        // Latch physical texture pixels during flight, retain them on settle,
+        // then enlarge the card (as filtering does) for the next layout polish.
+        controller.opened = true;
+        controller.motionSettled = false;
+        controller.motionProgress = 0.5;
+        card.glideStart = { x: 0, y: 0, width: 1200, height: 800 };
+        card.syncGlideTextureSize();
+        latchedGlideW = card.glideTextureSize.width;
+        require(latchedGlideW > 0 && card.glideTextureSize.height > 0, "Glide latches physical texture pixels in flight");
+        controller.motionProgress = 1;
+        controller.motionSettled = true;
+        require(card.glideTextureSize.width === latchedGlideW && card.effectiveGlideTextureSize.width === latchedGlideW,
+            "settled Glide card retains latched pixel size for close");
+        savedCardRect = card.packedRect;
+        card.packedRect = Qt.rect(0, 0, 1600, 1000);
+    }
+    function checkGlideCard() {
+        require(card.effectiveGlideTextureSize.width === 0 && card.effectiveGlideTextureSize.height === 0,
+            "enlarging a settled card (e.g. via filter) drops the latched size instead of multiplying it");
+        card.packedRect = savedCardRect;
+        controller.previewToplevel = card.modelData;
+        require(card.effectiveGlideTextureSize.width === 0 && card.effectiveGlideTextureSize.height === 0,
+            "Quick Look uses natural layer resolution rather than latched Glide pixels");
+        controller.previewToplevel = null;
         controller.glideMotion = false;
+        require(card.glideTextureSize.width === 0 && card.glideTextureSize.height === 0,
+            "leaving Glide while open clears latched texture pixels");
+        controller.closingDeadToplevels = [card.modelData];
+        require(card.closingDead === true && card.visible === false, "a window destroyed during close marks and hides only its card");
+        controller.closingDeadToplevels = [];
+        require(card.closingDead === false, "clearing closingDeadToplevels clears the dead-card flag");
+        card.glideStart = null;
+        controller.opened = false;
     }
     // Visible text of item and its children that did not come from the
     // catalogs: anything without «» other than numbers, units, and symbols,
@@ -480,6 +515,9 @@ ShellRoot {
                 test.phase++;
             } else if (test.phase === 26) {
                 checkStripHold();
+                startGlideCardCheck();
+                test.phase++;
+            } else if (test.phase === 27) {
                 finish();
             }
         }

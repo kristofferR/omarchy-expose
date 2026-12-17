@@ -1,6 +1,7 @@
 import QtQuick
 import QtTest
 import "."
+import "DisplayModel.js" as DisplayModel
 import "Gestures.js" as Gestures
 import "HotCorners.js" as HotCorners
 import "WindowModel.js" as WindowModel
@@ -45,6 +46,9 @@ Item {
     property int activationRestoreWorkspaceId: -1
     property bool awaitingFloatingActivation: false
     property var closingWorkspaces: null
+    property var closingCardToplevels: null
+    property var closingScreenToplevels: null
+    property var closingDeadToplevels: []
     property var draggedToplevel: null
     property var reorderTarget: null
     property var animationReplay: null
@@ -63,6 +67,8 @@ Item {
     property bool desktopAfterDismiss: false
     property bool dismissNotifyShell: false
     property var appKeys: []
+    readonly property string overviewMode: root.appKeys.length ? "app-windows" : "all-windows"
+    property string multiMonitorMode: "focused-monitor"
     property string workspaceScope: "all"
     property bool overviewScreenPinned: false
     property string overviewScreenName: ""
@@ -73,6 +79,9 @@ Item {
     property var hoveredToplevel: null
     property int modelRevision: 0
     property var allToplevels: []
+    property var sessionToplevels: []
+    property var sessionIpc: ({})
+    property var screenWorkspaces: ({})
     property var shell: null
     property string pluginId: "expose.window-overview"
 
@@ -88,6 +97,17 @@ Item {
     Timer { id: backgroundBlurUpdate }
     Timer { id: animationReplayPause }
     Timer { id: floatingActivationTimeout }
+    QtObject {
+        id: movedWindowRefresh
+        property int stops: 0
+        function stop() { stops++; }
+    }
+    QtObject {
+        id: sessionOrderSettle
+        property int stops: 0
+        function stop() { stops++; }
+    }
+    property int applyToplevelMetadataCalls: 0
     // Keeping a hidden special workspace hidden is covered by check-special-rehide-runtime.
     property var specialRehide: null
     function clearSpecialRehide() {}
@@ -96,13 +116,14 @@ Item {
     function animationInDurationFor(style) { return 100; }
     function animationOutDurationFor(style) { return 100; }
     function refreshHyprlandState() {}
+    function applyToplevelMetadata() { applyToplevelMetadataCalls++; }
     function resetSessionToplevels() {}
     function clearPreview() {}
     function closeSettings() {}
     function openSettings(category) {}
     function focusKeyboardSurface() {}
     function keyboardSurface() { return null; }
-    function workspaceForScreen(name) { return null; }
+    function workspaceForScreen(name) { return root.screenWorkspaces[String(name || "")] || null; }
     function clearOverviewScreen() {}
     function scheduleBackgroundBlurUpdate() {}
     function scheduleHotCornerRearm() {}
@@ -131,6 +152,14 @@ Item {
             root.backgroundBlurPendingCommand = "";
             backgroundBlurSession.running = false;
             root.desktopBackgroundBlur = 0;
+            root.multiMonitorMode = "focused-monitor";
+            root.initialWorkspaceScope = "all";
+            root.workspaceScope = "all";
+            root.sessionToplevels = [];
+            root.allToplevels = [];
+            root.sessionIpc = {};
+            root.screenWorkspaces = {};
+            Quickshell.screens = [];
             root.dismiss();
             verifyClosed();
         }
@@ -484,6 +513,94 @@ Item {
             verify(root.backgroundBlurPendingCommand.indexOf("open ") === 0);
             compare(root.backgroundBlurActive, true);
             compare(root.backgroundBlurFailed, false);
+        }
+
+        function test_closeUsesEaseOutForImmediateResponse_data() {
+            return [
+                { tag: "fade", style: "fade", expected: Easing.OutCubic },
+                { tag: "zoom", style: "zoom", expected: Easing.OutCubic },
+                { tag: "slide", style: "slide", expected: Easing.OutCubic },
+                { tag: "original", style: "original", expected: Easing.OutQuart },
+                { tag: "glide", style: "glide", expected: Easing.BezierSpline }
+            ];
+        }
+
+        function test_closeUsesEaseOutForImmediateResponse(data) {
+            root.animationStyle = data.style;
+            openSettled();
+            root.dismiss();
+            compare(overviewMotionAnimation.easing.type, data.expected);
+            verifyClosed();
+        }
+
+        function test_dismissStopsPendingRefreshAndReopenReconcilesMetadata() {
+            openSettled();
+            movedWindowRefresh.stops = 0;
+            sessionOrderSettle.stops = 0;
+            root.applyToplevelMetadataCalls = 0;
+            root.dismiss();
+            compare(movedWindowRefresh.stops, 1);
+            compare(sessionOrderSettle.stops, 1);
+            compare(root.surfaceMounted, true);
+            compare(root.opened, false);
+
+            // Reopening mid-close must immediately reconcile skipped metadata updates.
+            root.open("{}");
+            compare(root.opened, true);
+            compare(root.applyToplevelMetadataCalls, 1);
+            verifyOpen();
+        }
+
+        function test_closeFreezesPerDisplayCardsAndSlotsAcrossWorkspaceAndMonitorMoves() {
+            var ws1 = { id: 1, name: "1" };
+            var ws2 = { id: 2, name: "2" };
+            var monA = { name: "DP-1" };
+            var monB = { name: "HDMI-A-1" };
+            var topA = { address: "a1", title: "Alpha", workspace: ws1, monitor: monA, lastIpcObject: { address: "0xa1", class: "alpha", title: "Alpha", workspace: ws1 } };
+            var topB = { address: "b2", title: "Beta", workspace: ws1, monitor: monA, lastIpcObject: { address: "0xb2", class: "beta", title: "Beta", workspace: ws1 } };
+            var topC = { address: "c3", title: "Gamma", workspace: ws2, monitor: monB, lastIpcObject: { address: "0xc3", class: "gamma", title: "Gamma", workspace: ws2 } };
+            Quickshell.screens = [{ name: "DP-1" }, { name: "HDMI-A-1" }];
+            root.multiMonitorMode = "all-monitors";
+            root.initialWorkspaceScope = "current";
+            root.screenWorkspaces = { "DP-1": ws1, "HDMI-A-1": ws2 };
+            root.allToplevels = [topA, topB, topC];
+            root.sessionToplevels = [topA, topB, topC];
+            root.sessionIpc = WindowModel.byWindow(root.sessionToplevels, function (top) { return WindowModel.ipcFor(top); });
+
+            openSettled();
+            compare(root.toplevelsOnScreen("DP-1"), [topA, topB]);
+            compare(root.toplevelsForScreen("DP-1"), [topA, topB]);
+            compare(root.toplevelsOnScreen("HDMI-A-1"), [topC]);
+            compare(root.toplevelsForScreen("HDMI-A-1"), [topC]);
+
+            root.dismiss();
+            verify(root.closingCardToplevels !== null);
+            verify(root.closingScreenToplevels !== null);
+
+            // Live workspace move and live monitor move during close must not
+            // alter either display's card membership or visible slot order.
+            topA.workspace = ws2;
+            topB.monitor = monB;
+            compare(root.toplevelsForScreen("DP-1"), [topA, topB]);
+            compare(root.toplevelsOnScreen("DP-1"), [topA, topB]);
+            compare(root.toplevelsOnScreen("HDMI-A-1"), [topC]);
+            compare(root.toplevelsForScreen("HDMI-A-1"), [topC]);
+
+            // Reopening mid-close lifts the freeze and reflects the live moves.
+            root.open("{}");
+            compare(root.closingCardToplevels, null);
+            compare(root.closingScreenToplevels, null);
+            compare(root.toplevelsOnScreen("DP-1"), [topA]);
+            compare(root.toplevelsForScreen("DP-1"), []);
+            compare(root.toplevelsOnScreen("HDMI-A-1"), [topB, topC]);
+            compare(root.toplevelsForScreen("HDMI-A-1"), [topC]);
+            verifyOpen();
+
+            // Completing close also clears the closing snapshots.
+            root.dismiss();
+            verifyClosed();
+            compare(root.closingCardToplevels, null);
+            compare(root.closingScreenToplevels, null);
         }
     }
 }

@@ -279,7 +279,10 @@ Item {
                                     ShaderEffectSource {
                                         sourceItem: thumbWindow.shared
                                         hideSource: false
-                                        live: true
+                                        // Freeze thumbnail mirrors once closing begins so
+                                        // fading/invisible strip thumbnails do not keep
+                                        // re-rendering FBOs during the close animation.
+                                        live: strip.controller.opened
                                         textureSize: Qt.size(Math.max(1, Math.ceil(thumbWindow.width * 2)), Math.max(1, Math.ceil(thumbWindow.height * 2)))
                                     }
                                 }
@@ -288,7 +291,7 @@ Item {
                                     id: ownCapture
                                     WindowCapture {
                                         source: strip.controller.captureSourceFor(thumbWindow.modelData)
-                                        live: strip.controller.livePreviews && strip.controller.surfaceMounted
+                                        live: strip.controller.livePreviews && strip.controller.opened
                                     }
                                 }
 

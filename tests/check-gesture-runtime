@@ -12,6 +12,7 @@ functions=(
   requestedBackgroundBlur stopBackgroundBlurSession syncBackgroundBlurResident sendBackgroundBlurCommand requestBackgroundBlurOpen requestBackgroundBlurClose
   prepareOpenSurface animateMotionTo completeMotion stopGlideGate checkGlideGate
   dismiss startDismiss beginExitMotion releaseBlurredSurface finishDismiss
+  isOnScreen toplevelsOnScreen toplevelsForScreen
 )
 objects=(gestureTrackTimeout overviewMotionAnimation glideGate)
 

@@ -448,9 +448,12 @@ Item {
     // releases the keyboard.
     property var pendingActivation: null
     property var pendingWorkspace: null
-    // Each display's workspace when a close began. The current-workspace
-    // scope keeps to it, so cards do not change under a closing overview.
+    // Each display's workspace, card membership, and visible grid order when a
+    // close began. Keeping them frozen prevents mid-close workspace or monitor
+    // moves from shifting slots or rebuilding surviving cards.
     property var closingWorkspaces: null
+    property var closingCardToplevels: null
+    property var closingScreenToplevels: null
     // The window whose card is being dragged, and the window whose place it
     // takes if dropped now (null over anything but another card).
     property var draggedToplevel: null
@@ -571,14 +574,115 @@ Item {
         }
         return true;
     }
+    // Keep fullscreen pointer capture only while the overview is open or an
+    // activation/workspace dispatch is still in flight. Once closing is under
+    // way, releasing the input mask hands clicks and scroll back to the desktop
+    // immediately instead of blocking for the whole close animation.
+    readonly property bool overviewPointerGrab: root.surfaceMounted
+        && (root.opened || root.openingPending || root.awaitingFloatingActivation
+            || root.pendingActivation !== null || root.pendingWorkspace !== null)
+    // When `grabbing` is true (Exposé holds exclusive keyboard focus), re-pick
+    // unconditionally so clicks land on the overview. When releasing the grab
+    // during close (`grabbing` is false), skip the synthetic warp if the cursor
+    // rests in a hot corner's L-shaped input mask, over an interactive layer,
+    // or over a non-active window that Hyprland's follow_mouse /
+    // float_switch_override_focus rules would focus instead of the active
+    // window. Hyprland has no pointer-only repick dispatcher, so preserving
+    // keyboard focus takes precedence over stationary scroll on unfocused
+    // windows under those rules.
+    function repickCursorSurface(grabbing) {
+        if (!Quickshell.env("HYPRLAND_INSTANCE_SIGNATURE"))
+            return;
+        if (grabbing) {
+            Hyprland.dispatch("(function() local p = hl.get_cursor_pos(); if p then hl.dispatch(hl.dsp.cursor.move({ x = p.x, y = p.y })) end end)");
+            return;
+        }
+        var depth = Math.max(1, Math.round(root.hotCornerDepth));
+        Hyprland.dispatch("(function() "
+            + "local p = hl.get_cursor_pos(); if not p then return end; "
+            + "local fm = hl.get_config('input:follow_mouse'); "
+            + "local d = " + depth + "; "
+            + "local vis = {}; "
+            + "for _, mon in ipairs(hl.get_monitors() or {}) do "
+            + "  if mon.active_workspace then vis[mon.active_workspace.id] = 1 end; "
+            + "  if mon.active_special_workspace then vis[mon.active_special_workspace.id] = 2 end "
+            + "end; "
+            + "local a = hl.get_active_window(); "
+            + "local aid = a and a.workspace and a.workspace.id; "
+            + "local aVis = a and a.mapped and not a.hidden and a.at and a.size and (a.pinned or (aid and vis[aid])); "
+            + "local aHit = aVis and p.x >= a.at.x and p.x < a.at.x + a.size.x and p.y >= a.at.y and p.y < a.at.y + a.size.y; "
+            + "for _, l in ipairs(hl.get_layers() or {}) do "
+            + "  local lm = l.mapped and l.monitor; "
+            + "  if lm and l.x and l.y and l.w and l.h then "
+            + "    local lx = p.x - l.x; local ly = p.y - l.y; "
+            + "    if lx >= 0 and lx < l.w and ly >= 0 and ly < l.h then "
+            + "      if l.namespace == 'expose-hot-corner' then "
+            + "        local turned = (lm.transform or 0) % 2 == 1; "
+            + "        local scale = (lm.scale and lm.scale > 0) and lm.scale or 1; "
+            + "        local mw = (turned and lm.height or lm.width) / scale; "
+            + "        local mh = (turned and lm.width or lm.height) / scale; "
+            + "        local onLeft = (l.x - lm.x) < (lm.x + mw) - (l.x + l.w); "
+            + "        local onTop = (l.y - lm.y) < (lm.y + mh) - (l.y + l.h); "
+            + "        if (onTop and ly < d) or (not onTop and ly >= l.h - d) "
+            + "            or (onLeft and lx < d) or (not onLeft and lx >= l.w - d) then return end "
+            + "      elseif fm ~= 3 and (l.keyboard_interactivity or 0) ~= 0 "
+            + "          and l.namespace ~= 'expose-window-overview-surface' "
+            + "          and ((l.layer or 0) >= 2 or not aHit) then "
+            + "        return "
+            + "      end "
+            + "    end "
+            + "  end "
+            + "end; "
+            + "local fsof = hl.get_config('input:float_switch_override_focus') or 0; "
+            + "if fm == 1 or ((fm == 0 or fm == 2) and fsof ~= 0) then "
+            + "  local wins = hl.get_windows() or {}; "
+            + "  local aboveTiles = aHit and (a.floating or (a.fullscreen or 0) ~= 0 or (aid and vis[aid] == 2)); "
+            + "  if not aboveTiles then "
+            + "    for _, u in ipairs(wins) do "
+            + "      if u.mapped and not u.hidden and u.at and u.size then "
+            + "        local uid = u.workspace and u.workspace.id; "
+            + "        if (u.pinned or (uid and vis[uid])) "
+            + "            and (u.floating or (u.fullscreen or 0) ~= 0 or (uid and vis[uid] == 2)) "
+            + "            and p.x >= u.at.x and p.x < u.at.x + u.size.x "
+            + "            and p.y >= u.at.y and p.y < u.at.y + u.size.y then "
+            + "          aboveTiles = true; break "
+            + "        end "
+            + "      end "
+            + "    end "
+            + "  end; "
+            + "  local bs = hl.get_config('general:border_size') or 0; "
+            + "  local rob = hl.get_config('general:resize_on_border'); "
+            + "  local grab = (rob == true or (type(rob) == 'number' and rob ~= 0)) "
+            + "      and (bs + (hl.get_config('general:extend_border_grab_area') or 0)) or 0; "
+            + "  for _, w in ipairs(wins) do "
+            + "    if (not a or w.address ~= a.address) and w.mapped and not w.hidden and w.at and w.size then "
+            + "      local wid = w.workspace and w.workspace.id; "
+            + "      if w.pinned or (wid and vis[wid]) then "
+            + "        local pad = (aHit and not w.floating) and 0 or (bs + grab); "
+            + "        if p.x >= w.at.x - pad and p.x < w.at.x + w.size.x + pad "
+            + "            and p.y >= w.at.y - pad and p.y < w.at.y + w.size.y + pad then "
+            + "          local tiledBelow = aboveTiles and not w.floating and (w.fullscreen or 0) == 0 and not (wid and vis[wid] == 2); "
+            + "          if not tiledBelow then "
+            + "            if fm == 1 then return end; "
+            + "            if a and ((fsof == 2 and w.floating) or (w.floating ~= a.floating)) then return end "
+            + "          end "
+            + "        end "
+            + "      end "
+            + "    end "
+            + "  end "
+            + "end; "
+            + "hl.dispatch(hl.dsp.cursor.move({ x = p.x, y = p.y })) "
+            + "end)");
+    }
     // Hyprland picks the surface under a still pointer when a surface maps, not
-    // when a mapped one grows. The pre-warmed overlay grows from its parked 1x1,
-    // so until the mouse moved, clicks went to the window beneath it. Warping
-    // the cursor to where it already is runs that pick again, as mapping did.
+    // when a mapped one grows or changes input mask. The pre-warmed overlay
+    // grows from its parked 1x1, so until the mouse moved, clicks went to the
+    // window beneath it. Warping the cursor to where it already is runs that
+    // pick again, as mapping did.
     onSurfacesConfiguredChanged: {
         root.checkGlideGate();
         if (root.surfacesConfigured && root.opened)
-            Hyprland.dispatch("(function() local p = hl.get_cursor_pos(); hl.dispatch(hl.dsp.cursor.move({ x = p.x, y = p.y })) end)");
+            root.repickCursorSurface(true);
     }
     property int glideCapturesWaiting: 0
     onGlideCapturesWaitingChanged: root.checkGlideGate()
@@ -722,6 +826,9 @@ Item {
         floatingActivationTimeout.stop();
         root.glideLandingWorkspaces = {};
         root.closingWorkspaces = null;
+        root.closingCardToplevels = null;
+        root.closingScreenToplevels = null;
+        root.closingDeadToplevels = [];
         root.draggedToplevel = null;
         root.reorderTarget = null;
         root.animationReplay = null;
@@ -739,11 +846,14 @@ Item {
         if (root.surfaceMounted) {
             if (blurRestoreInFlight) {
                 root.openingPending = true;
+                root.refreshHyprlandState();
+                root.applyToplevelMetadata();
                 return;
             }
             root.opened = true;
             root.animateMotionTo(1);
             root.refreshHyprlandState();
+            root.applyToplevelMetadata();
             Qt.callLater(root.focusKeyboardSurface);
             return;
         }
@@ -793,15 +903,30 @@ Item {
         var followed = !!root.gestureTrack;
         root.gestureTrack = null;
         gestureTrackTimeout.stop();
-        if (root.opened && !root.closingWorkspaces) {
-            var held = {};
-            for (var index = 0; index < Quickshell.screens.length; index++) {
-                var name = String(Quickshell.screens[index].name || "");
-                held[name] = root.workspaceForScreen(name);
+        if ((root.opened || root.openingPending) && root.surfaceMounted && !root.closingCardToplevels) {
+            var heldWorkspaces = Object.create(null);
+            var heldCards = Object.create(null);
+            var heldScreens = Object.create(null);
+            var screens = Quickshell.screens || [];
+            for (var index = 0; index < screens.length; index++) {
+                var name = String(screens[index].name || "");
+                heldWorkspaces[name] = root.workspaceForScreen(name);
+                heldCards[name] = root.toplevelsOnScreen(name);
+                heldScreens[name] = root.toplevelsForScreen(name);
             }
-            root.closingWorkspaces = held;
+            var keyboardScreen = String(root.keyboardScreenName || "");
+            if (!Object.prototype.hasOwnProperty.call(heldCards, keyboardScreen)) {
+                heldWorkspaces[keyboardScreen] = root.workspaceForScreen(keyboardScreen);
+                heldCards[keyboardScreen] = root.toplevelsOnScreen(keyboardScreen);
+                heldScreens[keyboardScreen] = root.toplevelsForScreen(keyboardScreen);
+            }
+            root.closingWorkspaces = heldWorkspaces;
+            root.closingCardToplevels = heldCards;
+            root.closingScreenToplevels = heldScreens;
         }
         root.openingPending = false;
+        movedWindowRefresh.stop();
+        sessionOrderSettle.stop();
         root.closeSettings();
         root.animationReplay = replay || null;
         root.hoveredToplevel = null;
@@ -1140,8 +1265,8 @@ Item {
         Qt.callLater(function () {
             if (!root.surfaceMounted || !root.openingPending)
                 return;
-            root.openingPending = false;
             root.opened = true;
+            root.openingPending = false;
             if (root.glideMotion && !Style.reduceMotion) {
                 root.glideGateActive = true;
                 glideGate.reset();
@@ -1192,9 +1317,11 @@ Item {
             overviewMotionAnimation.easing.type = Easing.BezierSpline;
             overviewMotionAnimation.easing.bezierCurve = [0.25, 0.75, 0.25, 1, 1, 1];
         } else {
+            // Ease-out both ways so closing responds on the first frame
+            // instead of sitting visually still through an ease-in dead zone.
             overviewMotionAnimation.easing.type = root.animationStyle === "original"
                 ? Easing.OutQuart
-                : (next > root.motionProgress ? Easing.OutCubic : Easing.InCubic);
+                : Easing.OutCubic;
         }
         overviewMotionAnimation.start();
     }
@@ -1273,6 +1400,10 @@ Item {
 
     function releaseBlurredSurface() {
         root.surfaceMounted = false;
+        root.closingWorkspaces = null;
+        root.closingCardToplevels = null;
+        root.closingScreenToplevels = null;
+        root.closingDeadToplevels = [];
         root.backgroundBlurPrimed = false;
         root.clearOverviewScreen();
         root.backgroundBlurReleasePhase = 0;
@@ -1717,7 +1848,7 @@ Item {
     }
 
     function handleDisplayStateChanged() {
-        if (!root.surfaceMounted && !root.openingPending)
+        if (!root.opened && !root.openingPending)
             return;
         if (!root.overviewScreenPinned && (!root.surfaceMounted || root.openingPending))
             root.overviewScreenName = root.focusedMonitorName || root.keyboardScreenName;
@@ -1729,12 +1860,12 @@ Item {
     // A Hyprland refresh reports every window's change on its own, so the
     // grid is updated once after the last of them instead of once for each.
     function handleToplevelMetadataChanged() {
-        if (root.surfaceMounted || root.openingPending)
+        if (root.opened || root.openingPending)
             Qt.callLater(root.applyToplevelMetadata);
     }
 
     function applyToplevelMetadata() {
-        if (!root.surfaceMounted && !root.openingPending)
+        if (!root.opened && !root.openingPending)
             return;
         // Focus history arrives with the first refresh after a shell restart.
         if (!root.originToplevel)
@@ -1775,6 +1906,25 @@ Item {
     function handleToplevelCollectionChanged() {
         if (!root.surfaceMounted && !root.openingPending)
             return;
+        // While closing, avoid layout/refresh churn from newly opened windows
+        // or workspace moves, and stop captures on destroyed windows without
+        // mutating sessionToplevels (which would rebuild every surviving card
+        // in the array-backed Repeater and discard their latched Glide paths).
+        if (!root.opened && !root.openingPending) {
+            var live = WindowModel.byWindow(root.allToplevels);
+            var dead = null;
+            for (var index = 0; index < root.sessionToplevels.length; index++) {
+                var top = root.sessionToplevels[index];
+                if ((!WindowModel.has(live, top) || WindowModel.waylandFor(top) === null)
+                        && root.closingDeadToplevels.indexOf(top) === -1) {
+                    dead = dead || root.closingDeadToplevels.slice();
+                    dead.push(top);
+                }
+            }
+            if (dead)
+                root.closingDeadToplevels = dead;
+            return;
+        }
         var previous = root.filteredToplevels;
         var selected = root.selection;
         var membershipChanged = root.syncSessionToplevels();
@@ -2048,6 +2198,9 @@ Item {
     // Hyprland drops the shell's whole Wayland connection when it is asked to
     // capture a window that has just been destroyed.
     property var closingToplevels: []
+    // Windows destroyed while the overview is closing. Stopping their captures
+    // and hiding only their cards avoids rebuilding surviving cards mid-flight.
+    property var closingDeadToplevels: []
 
     // Where a window is on screen, local to `screenName` (any display when
     // empty), or null when it is not on screen.
@@ -2086,7 +2239,9 @@ Item {
         : false
 
     function captureSourceFor(top) {
-        if (!root.hasMonitors || root.closingToplevels.indexOf(top) !== -1)
+        if (!root.hasMonitors
+                || root.closingToplevels.indexOf(top) !== -1
+                || root.closingDeadToplevels.indexOf(top) !== -1)
             return null;
         return WindowModel.waylandFor(top);
     }
@@ -2250,20 +2405,26 @@ Item {
     }
 
     function toplevelsOnScreen(screenName) {
+        var key = String(screenName || "");
+        if (root.closingCardToplevels)
+            return root.closingCardToplevels[key] || [];
         var result = [];
         var source = root.surfaceMounted || root.openingPending ? root.sessionToplevels : root.allToplevels;
         for (var index = 0; index < source.length; index++) {
             var top = source[index];
-            if (top && root.isOnScreen(top, screenName))
+            if (top && root.isOnScreen(top, key))
                 result.push(top);
         }
         return result;
     }
 
     function toplevelsForScreen(screenName) {
+        var key = String(screenName || "");
+        if (root.closingScreenToplevels)
+            return root.closingScreenToplevels[key] || [];
         var needle = root.filterText.toLowerCase();
-        var currentWorkspace = (root.closingWorkspaces && root.closingWorkspaces[screenName]) || root.workspaceForScreen(screenName);
-        var candidates = root.toplevelsOnScreen(screenName);
+        var currentWorkspace = (root.closingWorkspaces && root.closingWorkspaces[key]) || root.workspaceForScreen(key);
+        var candidates = root.toplevelsOnScreen(key);
         var result = [];
         for (var index = 0; index < candidates.length; index++) {
             var top = candidates[index];
@@ -2509,7 +2670,7 @@ Item {
     Connections {
         target: Hyprland.monitors
         function onValuesChanged() {
-            if (root.surfaceMounted || root.openingPending)
+            if (root.opened || root.openingPending)
                 movedWindowRefresh.restart();
         }
     }
@@ -2616,7 +2777,7 @@ Item {
             // Hiding the closed corner under the overview reports an exit
             // even though the pointer never moved. Arming then would let the
             // first motion out of the corner dismiss the overview again.
-            if (root.surfaceMounted && !root.overviewPointerSeen())
+            if (root.overviewPointerGrab && !root.overviewPointerSeen())
                 return;
             if (!root.hotCornerHovered())
                 root.hotCornerArmed = true;
@@ -2654,6 +2815,10 @@ Item {
                         root.stopBackgroundBlurSession();
                         if (root.surfaceMounted) {
                             root.surfaceMounted = false;
+                            root.closingWorkspaces = null;
+                            root.closingCardToplevels = null;
+                            root.closingScreenToplevels = null;
+                            root.closingDeadToplevels = [];
                             root.backgroundBlurPrimed = false;
                             root.clearOverviewScreen();
                         }
@@ -3212,8 +3377,8 @@ Item {
             }
             implicitWidth: root.hotCornerReach
             implicitHeight: root.hotCornerReach
-            color: root.surfaceMounted ? "transparent" : "#02000000"
-            mask: root.surfaceMounted ? emptyCornerMask : activeCornerMask
+            color: root.overviewPointerGrab ? "transparent" : "#02000000"
+            mask: root.overviewPointerGrab ? emptyCornerMask : activeCornerMask
             Region { id: emptyCornerMask }
             Region {
                 id: activeCornerMask
@@ -3240,7 +3405,7 @@ Item {
             HotCornerTarget {
                 id: closedHotCorner
                 anchors.fill: parent
-                enabled: !root.surfaceMounted
+                enabled: !root.overviewPointerGrab
                 onTop: cornerSurface.cornerOnTop
                 onLeft: cornerSurface.cornerOnLeft
                 onEntered: root.triggerHotCorner(String(cornerSurface.modelData.screen.name || ""), cornerSurface.modelData.position)
@@ -3300,6 +3465,8 @@ Item {
                         && overviewWindow.height >= Math.floor(overviewWindow.modelData.height * 0.5))
                     : (overviewWindow.width > 0 && overviewWindow.height > 0))
             readonly property var frameTracker: DisplayModel.createFrameTracker()
+            readonly property var pointerPickTracker: DisplayModel.createFrameTracker()
+            readonly property bool inputGrabActive: overviewWindow.surfaceActive && root.overviewPointerGrab
             property bool configuredFrameDrawn: false
             // One-shot startup warmup on the parked 1x1 surface pre-compiles
             // GLSL programs (MultiEffect mask/blur, BackdropShadow, gradient
@@ -3336,22 +3503,30 @@ Item {
                 if (overviewWindow.backdropWarming)
                     overviewWindow.triggerWarmupFrame();
             }
-            function scheduleConfiguredFrameDrain(token) {
+            function scheduleFrameDrain(tracker, token) {
                 if (token <= 0)
                     return;
                 // Two Qt.callLater hops guarantee the second callback runs in a
-                // fresh QMetaCallEvent posted strictly behind any pre-configure
+                // fresh QMetaCallEvent posted strictly behind any pre-change
                 // afterSynchronizing signals, even if an earlier callLater batch
                 // was already queued.
                 Qt.callLater(function () {
-                    if (DisplayModel.advanceFrameDrain(overviewWindow.frameTracker, token) !== 2)
+                    if (DisplayModel.advanceFrameDrain(tracker, token) !== 2)
                         return;
                     Qt.callLater(function () {
-                        if (DisplayModel.advanceFrameDrain(overviewWindow.frameTracker, token) === 3
+                        if (DisplayModel.advanceFrameDrain(tracker, token) === 3
                                 && overviewWindow.surfaceConfigured && surfaceWindowProbe.Window.window)
                             surfaceWindowProbe.Window.window.update();
                     });
                 });
+            }
+            onInputGrabActiveChanged: {
+                if (overviewWindow.surfaceConfigured) {
+                    var token = DisplayModel.setFrameConfigured(overviewWindow.pointerPickTracker, true);
+                    overviewWindow.scheduleFrameDrain(overviewWindow.pointerPickTracker, token);
+                } else {
+                    DisplayModel.setFrameConfigured(overviewWindow.pointerPickTracker, false);
+                }
             }
             onSurfaceActiveChanged: {
                 if (overviewWindow.surfaceActive) {
@@ -3366,10 +3541,11 @@ Item {
             onSurfaceConfiguredChanged: {
                 var token = DisplayModel.setFrameConfigured(overviewWindow.frameTracker, overviewWindow.surfaceConfigured);
                 if (!overviewWindow.surfaceConfigured) {
+                    DisplayModel.setFrameConfigured(overviewWindow.pointerPickTracker, false);
                     overviewWindow.configuredFrameDrawn = false;
                     return;
                 }
-                overviewWindow.scheduleConfiguredFrameDrain(token);
+                overviewWindow.scheduleFrameDrain(overviewWindow.frameTracker, token);
                 if (overviewWindow.acceptsKeyboard && root.opened)
                     Qt.callLater(root.focusKeyboardSurface);
             }
@@ -3403,9 +3579,9 @@ Item {
                     && !root.backgroundBlurFailed
                 ? backgroundBlurRegion
                 : null
-            mask: overviewWindow.surfaceActive ? null : emptySurfaceMask
+            mask: overviewWindow.inputGrabActive ? null : emptySurfaceMask
             Region { id: emptySurfaceMask }
-            readonly property bool pointerInside: overviewWindow.surfaceActive && overviewPointer.hovered
+            readonly property bool pointerInside: overviewWindow.inputGrabActive && overviewPointer.hovered
             // The configured corners on this display.
             readonly property var openCorners: root.hotCornerSurfaces.filter(function (corner) {
                 return corner.screen === overviewWindow.modelData;
@@ -3543,7 +3719,10 @@ Item {
                 Window.onWindowChanged: {
                     var token = DisplayModel.resetFrameTracker(overviewWindow.frameTracker);
                     if (token > 0 && overviewWindow.surfaceConfigured)
-                        overviewWindow.scheduleConfiguredFrameDrain(token);
+                        overviewWindow.scheduleFrameDrain(overviewWindow.frameTracker, token);
+                    var pickToken = DisplayModel.resetFrameTracker(overviewWindow.pointerPickTracker);
+                    if (pickToken > 0 && overviewWindow.surfaceConfigured)
+                        overviewWindow.scheduleFrameDrain(overviewWindow.pointerPickTracker, pickToken);
                     if (surfaceWindowProbe.Window.window && (overviewWindow.shaderWarming || overviewWindow.backdropWarming))
                         overviewWindow.triggerWarmupFrame();
                 }
@@ -3561,6 +3740,7 @@ Item {
                         if (overviewWindow.backdropWarmupArmed && overviewWindow.backdropWarming)
                             overviewWindow.backdropWarmupSynced = true;
                         DisplayModel.recordFrameSynchronized(overviewWindow.frameTracker);
+                        DisplayModel.recordFrameSynchronized(overviewWindow.pointerPickTracker);
                     }
                     function onFrameSwapped() {
                         if (overviewWindow.shaderWarmupSynced && !overviewWindow.shaderWarmupDone) {
@@ -3573,6 +3753,9 @@ Item {
                             overviewWindow.backdropWarmupSynced = false;
                             overviewWindow.backdropWarmupDone = true;
                         }
+                        if (DisplayModel.recordFrameSwapped(overviewWindow.pointerPickTracker)
+                                && overviewWindow.surfaceConfigured)
+                            root.repickCursorSurface(overviewWindow.inputGrabActive);
                         if (DisplayModel.recordFrameSwapped(overviewWindow.frameTracker)
                                 && overviewWindow.surfaceConfigured && !overviewWindow.configuredFrameDrawn) {
                             overviewWindow.configuredFrameDrawn = true;
@@ -3588,7 +3771,7 @@ Item {
                 acceptedButtons: Qt.AllButtons
                 // Glide's short wait for the captures shows the desktop as it is;
                 // a click then is not meant for the overview.
-                enabled: overviewWindow.surfaceActive && !root.glideGateActive
+                enabled: overviewWindow.inputGrabActive && !root.glideGateActive
                 onClicked: {
                     // A click beside Quick Look closes the preview, on the display
                     // showing it; anywhere else it dismisses the overview.
@@ -3606,9 +3789,9 @@ Item {
 
             HoverHandler {
                 id: overviewPointer
-                enabled: overviewWindow.surfaceActive
+                enabled: overviewWindow.inputGrabActive
                 onHoveredChanged: {
-                    if (hovered && overviewWindow.surfaceActive)
+                    if (hovered && overviewWindow.inputGrabActive)
                         root.scheduleHotCornerRearm();
                 }
             }
@@ -3624,7 +3807,7 @@ Item {
                     x: onLeft ? 0 : overviewWindow.layoutWidth - width
                     y: onTop ? 0 : overviewWindow.layoutHeight - height
                     z: 100
-                    enabled: overviewWindow.surfaceActive
+                    enabled: overviewWindow.inputGrabActive
                     onTop: HotCorners.onTop(modelData.position)
                     onLeft: HotCorners.onLeft(modelData.position)
                     onEntered: root.triggerHotCorner(String(overviewWindow.modelData.name || ""), modelData.position)
@@ -3969,6 +4152,11 @@ Item {
                             return GridLayout.computeLayout(ratios, width, height, overviewArea.gap, Style.spacing.sm, root.windowFooterHeight);
                         }
 
+                        // Reactive window-space origin of cardLayer in Glide
+                        // (where keyCatcher and cardLayer have identity
+                        // transforms), avoiding N x mapToItem calls per frame.
+                        readonly property point cardLayerOrigin: Qt.point(overviewColumn.x + overviewArea.x, overviewColumn.y + overviewArea.y)
+
                         Item {
                             id: cardLayer
                             anchors.fill: parent
@@ -4002,6 +4190,7 @@ Item {
                                     screenName: overviewWindow.screenName
                                     windowLayout: overviewArea.windowLayout
                                     previewBounds: overviewArea.previewBounds
+                                    cardLayerOrigin: overviewArea.cardLayerOrigin
                                 }
                                 }
 

@@ -26,6 +26,9 @@ Ui.BorderSurface {
     property var workspaceStrip: null
     // The display this card is drawn on, which Glide finds the window's place on.
     property string screenName: ""
+    // Optional cached window-space origin of cardLayer, avoiding per-frame
+    // mapToItem calls during Glide animations.
+    property var cardLayerOrigin: null
     // The window's capture, which workspace thumbnails draw from too.
     readonly property alias captureItem: captureLayer
     // Position in the filtered list; -1 hides the card.
@@ -105,6 +108,7 @@ Ui.BorderSurface {
             packedRect = packedRectSource;
         card.countGlideCapture(card.glideCaptureWaiting);
         card.latchGlideStart();
+        card.syncGlideTextureSize();
 
     }
     // Dragging onto another card to take its place, or onto the workspace
@@ -170,11 +174,21 @@ Ui.BorderSurface {
     function latchGlideStart() {
         card.glideStart = card.glideActive ? card.glideLandingRect() : null;
     }
-    onGlideActiveChanged: card.latchGlideStart()
+    onGlideActiveChanged: {
+        card.latchGlideStart();
+        card.syncGlideTextureSize();
+    }
     Connections {
         target: card.controller
-        function onMotionEpochChanged() { card.latchGlideStart(); }
-        function onGlideGateActiveChanged() { card.latchGlideStart(); }
+        function onMotionEpochChanged() {
+            card.latchGlideStart();
+            card.syncGlideTextureSize();
+        }
+        function onGlideGateActiveChanged() {
+            card.latchGlideStart();
+            card.syncGlideTextureSize();
+        }
+        function onGlideMotionChanged() { card.syncGlideTextureSize(); }
     }
     Connections {
         target: capture
@@ -189,10 +203,9 @@ Ui.BorderSurface {
     readonly property var glideFinal: {
         if (!card.glideActive || !card.parent)
             return null;
-        // Read every frame, because the layout can still settle while moving.
-        // The card layer has no transform of its own in this style, so the
-        // mapping is not changed by the card's motion.
-        var origin = card.glideProgress >= 0 ? card.parent.mapToItem(null, 0, 0) : Qt.point(0, 0);
+        var origin = card.cardLayerOrigin !== null
+            ? card.cardLayerOrigin
+            : (card.glideProgress >= 0 ? card.parent.mapToItem(null, 0, 0) : Qt.point(0, 0));
         return {
             x: origin.x + card.x + card.frameX,
             y: origin.y + card.y + card.frameY,
@@ -204,12 +217,56 @@ Ui.BorderSurface {
         ? GlideMotion.rectAt(card.glideStart, card.glideFinal, card.glideProgress)
         : null
     readonly property real glideChrome: card.glideActive ? GlideMotion.chromeOpacity(card.glideProgress) : 1
-    // How much larger than the grid the preview is drawn at most, so its
-    // texture is rendered big enough not to look soft on the way. Reads
-    // previewFrame directly so glideFinal's per-frame updates do not retrigger it.
-    readonly property real glideTextureScale: card.glideActive && card.glideStart && previewFrame.width > 0 && previewFrame.height > 0
-        ? Math.min(8, Math.max(1, card.glideStart.width / previewFrame.width, card.glideStart.height / previewFrame.height))
-        : 1
+    // Target physical pixel size for the preview layer so it stays crisp while
+    // flying between the grid and the real window. Latched as physical pixels
+    // (not a multiplier) across motionSettled so closing never reallocates
+    // on-screen FBOs on frame 1, and enlarging a card via filtering or Quick
+    // Look never multiplies the enlarged card by an old crowded-grid scale.
+    readonly property size desiredGlideTextureSize: {
+        if (!card.glideActive || !card.glideStart || !(previewFrame.width > 0) || !(previewFrame.height > 0))
+            return Qt.size(0, 0);
+        var scale = Math.min(8, Math.max(1, card.glideStart.width / previewFrame.width, card.glideStart.height / previewFrame.height));
+        if (scale <= 1)
+            return Qt.size(0, 0);
+        var dpr = Screen.devicePixelRatio;
+        return Qt.size(Math.ceil(previewFrame.width * scale * dpr),
+            Math.ceil(previewFrame.height * scale * dpr));
+    }
+    property size glideTextureSize: Qt.size(0, 0)
+    // Fall back to the item's natural 1x size whenever Quick Look is active or
+    // the card itself has grown at least as large as the latched Glide target
+    // (such as filtering a crowded grid down to one window).
+    readonly property size effectiveGlideTextureSize: {
+        if (card.previewed || card.exitingPreview
+                || card.glideTextureSize.width <= 0 || card.glideTextureSize.height <= 0)
+            return Qt.size(0, 0);
+        var dpr = Screen.devicePixelRatio;
+        if (Math.ceil(previewFrame.width * dpr) >= card.glideTextureSize.width
+                || Math.ceil(previewFrame.height * dpr) >= card.glideTextureSize.height)
+            return Qt.size(0, 0);
+        return card.glideTextureSize;
+    }
+    function syncGlideTextureSize() {
+        if (!card.controller.glideMotion) {
+            if (card.controller.opened && (card.glideTextureSize.width !== 0 || card.glideTextureSize.height !== 0))
+                card.glideTextureSize = Qt.size(0, 0);
+            return;
+        }
+        if (!card.glideActive)
+            return;
+        var next = card.desiredGlideTextureSize;
+        if (!card.controller.opened) {
+            // Never shrink FBOs while closing; the card unmounts as soon as
+            // the close animation lands.
+            if (next.width > card.glideTextureSize.width + 2 || next.height > card.glideTextureSize.height + 2)
+                card.glideTextureSize = next;
+            return;
+        }
+        if (Math.abs(next.width - card.glideTextureSize.width) > 2
+                || Math.abs(next.height - card.glideTextureSize.height) > 2)
+            card.glideTextureSize = next;
+    }
+    onDesiredGlideTextureSizeChanged: card.syncGlideTextureSize()
     // Counted by the overview, which waits for on-screen captures before Glide
     // starts. Off-workspace and minimized windows fade in from opacity 0 and
     // off-screen windows never capture, so they do not hold up the opening.
@@ -258,7 +315,8 @@ Ui.BorderSurface {
         }
     ]
 
-    visible: inLayout
+    readonly property bool closingDead: card.controller.closingDeadToplevels.indexOf(modelData) !== -1
+    visible: inLayout && !card.closingDead
     x: layoutRect.x
     y: layoutRect.y
     width: layoutRect.width
@@ -424,10 +482,7 @@ Ui.BorderSurface {
                 color: Qt.rgba(backing.r, backing.g, backing.b, backing.a * card.glideChrome)
                 clip: true
                 layer.enabled: true
-                layer.textureSize: card.glideTextureScale > 1
-                    ? Qt.size(Math.ceil(width * card.glideTextureScale * Screen.devicePixelRatio),
-                        Math.ceil(height * card.glideTextureScale * Screen.devicePixelRatio))
-                    : Qt.size(0, 0)
+                layer.textureSize: card.effectiveGlideTextureSize
 
                 ColumnLayout {
                     anchors.centerIn: parent
@@ -465,19 +520,20 @@ Ui.BorderSurface {
                     scale: doubleResolution ? 0.5 : 1
                     layer.enabled: doubleResolution
                     layer.smooth: true
-                    layer.textureSize: card.glideTextureScale > 2
-                        ? Qt.size(Math.ceil(parent.width * card.glideTextureScale * Screen.devicePixelRatio),
-                            Math.ceil(parent.height * card.glideTextureScale * Screen.devicePixelRatio))
+                    layer.textureSize: card.effectiveGlideTextureSize.width > Math.ceil(parent.width * 2 * Screen.devicePixelRatio)
+                            || card.effectiveGlideTextureSize.height > Math.ceil(parent.height * 2 * Screen.devicePixelRatio)
+                        ? card.effectiveGlideTextureSize
                         : Qt.size(0, 0)
 
-                    // Live while the overlay is up, closing included: a preview
-                    // that froze as it flew home would jump when its window
-                    // took over.
+                    // Live while open, and on landing Glide cards while closing
+                    // so a preview flying home never jumps when its window takes
+                    // over; non-landing cards freeze during close to cut GPU churn.
                     WindowCapture {
                         id: capture
                         anchors.fill: parent
                         source: card.controller.captureSourceFor(card.modelData)
-                        live: card.controller.livePreviews && card.controller.surfaceMounted && card.inLayout
+                        live: card.controller.livePreviews && card.controller.surfaceMounted && card.inLayout && !card.closingDead
+                            && (card.controller.opened || (card.controller.glideMotion && card.glideStart !== null))
                     }
 
                 }
