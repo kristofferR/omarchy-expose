@@ -37,10 +37,14 @@ Ui.BorderSurface {
         return slot === undefined ? -1 : slot;
     }
     readonly property bool inLayout: slot >= 0
-    // The close button is its own hover target, so the card counts as
-    // hovered while the pointer is on it too.
+    // The close button is its own hover target, so the pointer is on the
+    // card while it is on that too.
     property bool closeHovered: false
-    property bool hovered: cardMouse.enabled && (cardMouse.containsMouse || card.closeHovered)
+    readonly property bool underPointer: cardMouse.enabled && (cardMouse.containsMouse || card.closeHovered)
+    onUnderPointerChanged: card.controller.notePointerOver(card.modelData, card.underPointer)
+    // Only once the pointer has moved over it: a card that slid under a
+    // still pointer was not pointed at.
+    property bool hovered: card.underPointer && card.controller.pointedToplevel === card.modelData
     readonly property bool closeButtonOnRight: card.controller.closeButtonSide !== "left"
     readonly property bool closeButtonShown: card.controller.closeButton && card.hovered
         && card.controller.motionSettled && !card.previewOnThisScreen && !card.dragging
@@ -277,7 +281,12 @@ Ui.BorderSurface {
         && card.glideNeedsCapture && !capture.hasContent
     property bool glideCaptureCounted: false
     onGlideCaptureWaitingChanged: card.countGlideCapture(card.glideCaptureWaiting)
-    Component.onDestruction: card.countGlideCapture(false)
+    Component.onDestruction: {
+        card.countGlideCapture(false);
+        // A card going away with the pointer on it never sees it leave.
+        if (card.underPointer)
+            card.controller.notePointerOver(card.modelData, false);
+    }
     function countGlideCapture(waiting) {
         if (waiting === card.glideCaptureCounted)
             return;

@@ -76,7 +76,8 @@ Item {
     property string focusedMonitorName: ""
     property var originToplevel: null
     property var selectedToplevel: null
-    property var hoveredToplevel: null
+    function restPointer() {}
+    property var pointerSurface: null
     property int modelRevision: 0
     property var allToplevels: []
     property var sessionToplevels: []

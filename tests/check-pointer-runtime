@@ -1,0 +1,35 @@
+#!/bin/bash
+# Exercise how a still pointer keeps cards from hovering, with the actual code
+# from Overview.qml and Qt's own hover delivery.
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+test_dir=$(mktemp -d)
+trap 'rm -rf "$test_dir"' EXIT
+
+extract() {
+  local part
+  part=$(sed -n "$2" Overview.qml)
+  if [[ -z $part ]]; then
+    echo "pointer check: could not extract $1 from Overview.qml" >&2
+    exit 1
+  fi
+  printf '%s\n' "$part" >> "$test_dir/overview.qml"
+}
+
+extract pointerToplevel '/^    property var pointerToplevel: /p'
+extract pointedToplevel '/^    property var pointedToplevel: /p'
+extract pointerSurface '/^    property var pointerSurface: /p'
+extract pointerPosition '/^    property point pointerPosition$/p'
+for function in restPointer notePointerOver notePointer; do
+  extract "$function()" "/^    function $function(/,/^    }\$/p"
+done
+
+while IFS= read -r line; do
+  if [[ $line == '// POINTER CODE' ]]; then
+    cat "$test_dir/overview.qml"
+  else
+    printf '%s\n' "$line"
+  fi
+done < tests/runtime/pointer.qml > "$test_dir/tst_pointer.qml"
+
+QT_QPA_PLATFORM=offscreen timeout 15s /usr/lib/qt6/bin/qmltestrunner -input "$test_dir/tst_pointer.qml"
