@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Effects
 import QtQuick.Layouts
 import Quickshell
 import Quickshell.Hyprland
@@ -490,6 +491,13 @@ Item {
     property bool dismissNotifyShell: false
     // 0 idle, 1 restoring the desktop blur while the surface is transparent.
     property int backgroundBlurReleasePhase: 0
+    property int backgroundBlurSeq: 0
+    property bool backgroundBlurActive: false
+    property bool backgroundBlurReady: false
+    property bool backgroundBlurStopping: false
+    property string backgroundBlurPendingCommand: ""
+    readonly property bool backgroundBlurDesired: pluginSettings.ready && root.desktopBackgroundBlur > 0 && !root.backgroundBlurFailed
+    onBackgroundBlurDesiredChanged: root.syncBackgroundBlurResident()
     property real motionProgress: 0
     readonly property bool glideStyle: root.animationStyle === "glide"
     // A closing with no window to fly home (an empty workspace, or one the
@@ -568,10 +576,12 @@ Item {
     // so until the mouse moved, clicks went to the window beneath it. Warping
     // the cursor to where it already is runs that pick again, as mapping did.
     onSurfacesConfiguredChanged: {
+        root.checkGlideGate();
         if (root.surfacesConfigured && root.opened)
             Hyprland.dispatch("(function() local p = hl.get_cursor_pos(); hl.dispatch(hl.dsp.cursor.move({ x = p.x, y = p.y })) end)");
     }
     property int glideCapturesWaiting: 0
+    onGlideCapturesWaitingChanged: root.checkGlideGate()
     function glideCaptureWaiting(waiting) {
         root.glideCapturesWaiting = Math.max(0, root.glideCapturesWaiting + (waiting ? 1 : -1));
     }
@@ -688,7 +698,8 @@ Item {
             return;
         if (!backgroundBlurSession.running && root.desktopBackgroundBlur > 0 && !root.backgroundBlurFailed) {
             root.backgroundBlurPrimed = false;
-            backgroundBlurSession.running = true;
+            root.lastRequestedBlur = root.requestedBackgroundBlur();
+            root.writeBackgroundBlur(root.lastRequestedBlur);
         } else {
             root.scheduleBackgroundBlurUpdate();
         }
@@ -753,7 +764,7 @@ Item {
         root.backgroundBlurFailed = false;
         if (root.desktopBackgroundBlur > 0) {
             if (!blurRestoreInFlight)
-                backgroundBlurSession.running = true;
+                root.requestBackgroundBlurOpen();
         } else {
             root.prepareOpenSurface();
         }
@@ -818,9 +829,18 @@ Item {
         root.motionProgress = 0;
         root.backgroundBlurPrimed = false;
         root.backgroundBlurReleasePhase = 0;
-        backgroundBlurSession.running = false;
+        if (root.backgroundBlurActive) {
+            if (backgroundBlurSession.running && root.backgroundBlurReady && !root.backgroundBlurStopping) {
+                root.requestBackgroundBlurClose();
+            } else {
+                root.backgroundBlurActive = false;
+                root.backgroundBlurSeq++;
+                root.backgroundBlurPendingCommand = "";
+            }
+        }
         root.clearOverviewScreen();
         root.finishDismiss();
+        root.syncBackgroundBlurResident();
     }
 
     // The special workspace each display shows, by display name, as
@@ -1047,8 +1067,55 @@ Item {
         return Math.max(0, Math.round(root.desktopBackgroundBlur));
     }
 
+    function stopBackgroundBlurSession() {
+        if (!backgroundBlurSession.running)
+            return;
+        root.backgroundBlurStopping = true;
+        root.backgroundBlurReady = false;
+        backgroundBlurSession.running = false;
+    }
+
+    function syncBackgroundBlurResident() {
+        if (root.backgroundBlurDesired) {
+            if (!backgroundBlurSession.running)
+                backgroundBlurSession.running = true;
+            return;
+        }
+        if (!root.surfaceMounted && !root.openingPending
+                && root.backgroundBlurReleasePhase === 0 && !root.backgroundBlurActive
+                && backgroundBlurSession.running && !root.backgroundBlurStopping)
+            root.stopBackgroundBlurSession();
+    }
+
+    function sendBackgroundBlurCommand(line) {
+        if (backgroundBlurSession.running && root.backgroundBlurReady && !root.backgroundBlurStopping) {
+            backgroundBlurSession.write(line);
+            return;
+        }
+        root.backgroundBlurPendingCommand = line;
+        if (!backgroundBlurSession.running)
+            backgroundBlurSession.running = true;
+    }
+
+    function requestBackgroundBlurOpen() {
+        var initialBlur = root.requestedBackgroundBlur();
+        root.backgroundBlurSeq++;
+        root.lastRequestedBlur = initialBlur;
+        root.backgroundBlurPrimed = false;
+        root.backgroundBlurActive = true;
+        root.sendBackgroundBlurCommand("open " + root.backgroundBlurSeq + " " + initialBlur + "\n");
+    }
+
+    function requestBackgroundBlurClose() {
+        root.backgroundBlurSeq++;
+        root.sendBackgroundBlurCommand("close " + root.backgroundBlurSeq + "\n");
+    }
+
     function writeBackgroundBlur(size) {
-        backgroundBlurSession.write(String(size) + "\n");
+        root.backgroundBlurSeq++;
+        if (size > 0)
+            root.backgroundBlurActive = true;
+        root.sendBackgroundBlurCommand("set " + root.backgroundBlurSeq + " " + String(size) + "\n");
     }
 
     function scheduleBackgroundBlurUpdate() {
@@ -1061,8 +1128,7 @@ Item {
             return;
         if (root.desktopBackgroundBlur > 0 && !root.backgroundBlurFailed) {
             if (!backgroundBlurSession.running) {
-                root.backgroundBlurPrimed = false;
-                backgroundBlurSession.running = true;
+                root.requestBackgroundBlurOpen();
                 return;
             }
             if (!root.backgroundBlurPrimed)
@@ -1080,6 +1146,7 @@ Item {
                 root.glideGateActive = true;
                 glideGate.reset();
                 glideGate.start();
+                root.checkGlideGate();
             } else {
                 root.animateMotionTo(1);
             }
@@ -1160,8 +1227,8 @@ Item {
             var replay = root.animationReplay;
             if (!replay || replay.reopened || root.opened || root.openingPending || root.surfaceMounted)
                 return;
-            // The blur session's process is still on its way out.
-            if (backgroundBlurSession.running) {
+            // The blur restore is still in flight.
+            if (root.backgroundBlurReleasePhase > 0) {
                 animationReplayPause.restart();
                 return;
             }
@@ -1195,10 +1262,10 @@ Item {
             return;
         }
         backgroundBlurUpdate.stop();
-        if (backgroundBlurSession.running) {
+        if (backgroundBlurSession.running && root.backgroundBlurActive) {
             root.backgroundBlurReleasePhase = 1;
             root.backgroundBlurPrimed = false;
-            backgroundBlurSession.write("close\n");
+            root.requestBackgroundBlurClose();
             return;
         }
         root.releaseBlurredSurface();
@@ -1211,6 +1278,7 @@ Item {
         root.backgroundBlurReleasePhase = 0;
         root.finishDismiss();
         root.scheduleHotCornerRearm();
+        root.syncBackgroundBlurResident();
     }
 
     function finishDismiss() {
@@ -2463,9 +2531,24 @@ Item {
         function onIconIndexChanged() { root.iconCache = {}; }
     }
 
+    function warmIconCache() {
+        if (root.surfaceMounted || root.openingPending)
+            return;
+        root.desktopEntriesIndex();
+        var toplevels = root.allToplevels;
+        for (var index = 0; index < toplevels.length; index++) {
+            var top = toplevels[index];
+            if (top && WindowModel.isEligible(top))
+                root.iconFor(top);
+        }
+    }
+
     ThemedIcons {
         id: themedIcons
-        onRevisionChanged: root.iconCache = {}
+        onRevisionChanged: {
+            root.iconCache = {};
+            Qt.callLater(root.warmIconCache);
+        }
     }
 
     Timer {
@@ -2484,10 +2567,15 @@ Item {
         root.glideGateActive = false;
     }
 
+    function checkGlideGate() {
+        if (root.glideGateActive && root.surfacesConfigured && root.glideCapturesWaiting <= 0)
+            root.animateMotionTo(1);
+    }
+
     FrameAnimation {
         id: glideGate
         onTriggered: {
-            if ((glideGate.currentFrame >= 1 && root.surfacesConfigured && root.glideCapturesWaiting <= 0) || glideGate.elapsedTime > 0.3)
+            if ((root.surfacesConfigured && root.glideCapturesWaiting <= 0) || glideGate.elapsedTime > 0.3)
                 root.animateMotionTo(1);
         }
     }
@@ -2502,28 +2590,7 @@ Item {
     WallpaperSource {
         id: wallpaperSource
         active: (root.wallpaperBackdrop || root.workspaceStrip) && (root.openingPending || root.surfaceMounted)
-        retained: root.wallpaperBackdrop
-    }
-
-    // A lightweight hidden Image per display keeps only the active wallpaper
-    // decode size referenced in Qt's cache while closed (half size when blurred,
-    // full size when sharp), avoiding a 9-tile MultiEffect and full-res decode
-    // while idle.
-    Variants {
-        model: root.wallpaperBackdrop ? Quickshell.screens : []
-
-        Image {
-            required property var modelData
-            readonly property int fullWidth: Math.ceil(modelData.width * modelData.devicePixelRatio)
-            readonly property int fullHeight: Math.ceil(modelData.height * modelData.devicePixelRatio)
-            visible: false
-            source: wallpaperSource.source
-            sourceSize: root.effectiveBackgroundBlur > 0
-                ? Qt.size(Math.ceil(fullWidth / 2), Math.ceil(fullHeight / 2))
-                : Qt.size(fullWidth, fullHeight)
-            fillMode: Image.PreserveAspectCrop
-            asynchronous: true
-        }
+        retained: root.wallpaperBackdrop || root.workspaceStrip
     }
 
     Timer {
@@ -2558,22 +2625,33 @@ Item {
 
     Process {
         id: backgroundBlurSession
-        command: [root.pluginDir + "/background-blur-session"]
+        command: [root.pluginDir + "/background-blur-session", "--resident"]
         stdinEnabled: true
         onStarted: {
-            var initialBlur = root.requestedBackgroundBlur();
-            root.lastRequestedBlur = initialBlur;
-            root.writeBackgroundBlur(initialBlur);
+            root.backgroundBlurStopping = false;
+            root.backgroundBlurReady = true;
+            if (root.backgroundBlurPendingCommand) {
+                var command = root.backgroundBlurPendingCommand;
+                root.backgroundBlurPendingCommand = "";
+                backgroundBlurSession.write(command);
+            }
         }
         stdout: SplitParser {
             onRead: function (line) {
-                var applied = Number(line);
-                if (!isFinite(applied))
+                if (root.backgroundBlurStopping)
                     return;
-                if (applied < 0) {
+                var parts = String(line).trim().split(/\s+/);
+                if (parts.length < 2)
+                    return;
+                var kind = parts[0];
+                var seq = Number(parts[1]);
+                if (!isFinite(seq) || seq !== root.backgroundBlurSeq)
+                    return;
+                if (kind === "err") {
+                    root.backgroundBlurActive = false;
                     if (root.backgroundBlurReleasePhase > 0) {
                         root.backgroundBlurReleasePhase = 0;
-                        backgroundBlurSession.running = false;
+                        root.stopBackgroundBlurSession();
                         if (root.surfaceMounted) {
                             root.surfaceMounted = false;
                             root.backgroundBlurPrimed = false;
@@ -2591,27 +2669,51 @@ Item {
                     root.prepareOpenSurface();
                     return;
                 }
-                if (applied === 0 && root.backgroundBlurReleasePhase === 1) {
-                    root.backgroundBlurReleasePhase = 0;
-                    if (root.openingPending) {
-                        root.lastRequestedBlur = root.requestedBackgroundBlur();
-                        root.writeBackgroundBlur(root.lastRequestedBlur);
+                if (kind === "closed") {
+                    root.backgroundBlurActive = false;
+                    if (root.backgroundBlurReleasePhase === 1) {
+                        root.backgroundBlurReleasePhase = 0;
+                        if (root.openingPending)
+                            root.requestBackgroundBlurOpen();
+                        else
+                            root.releaseBlurredSurface();
                     } else {
-                        backgroundBlurSession.running = false;
-                        root.releaseBlurredSurface();
+                        root.syncBackgroundBlurResident();
                     }
                     return;
                 }
-                if (root.openingPending) {
-                    root.backgroundBlurReleasePhase = 0;
-                    root.backgroundBlurPrimed = true;
-                    root.prepareOpenSurface();
+                if (kind === "ok") {
+                    var applied = parts.length > 2 ? Number(parts[2]) : 0;
+                    if (isFinite(applied) && applied === 0)
+                        root.backgroundBlurActive = false;
+                    if (root.openingPending) {
+                        root.backgroundBlurReleasePhase = 0;
+                        root.backgroundBlurPrimed = true;
+                        root.prepareOpenSurface();
+                    }
                 }
             }
         }
         onExited: function (exitCode, exitStatus) { // qmllint disable signal-handler-parameters
+            var wasStopping = root.backgroundBlurStopping;
+            var pending = root.backgroundBlurPendingCommand;
+            var pendingBlur = root.lastRequestedBlur;
+            root.backgroundBlurStopping = false;
+            root.backgroundBlurReady = false;
+            root.backgroundBlurPendingCommand = "";
+            root.backgroundBlurActive = false;
             root.backgroundBlurPrimed = false;
             root.lastRequestedBlur = -1;
+            if (wasStopping && (pending || root.backgroundBlurDesired)) {
+                if (pending) {
+                    root.backgroundBlurPendingCommand = pending;
+                    root.lastRequestedBlur = pendingBlur;
+                    if (pending.indexOf("open ") === 0 || pending.indexOf("set ") === 0)
+                        root.backgroundBlurActive = true;
+                }
+                backgroundBlurSession.running = true;
+                return;
+            }
             if (root.backgroundBlurReleasePhase > 0) {
                 root.backgroundBlurReleasePhase = 0;
                 if (root.surfaceMounted) {
@@ -3199,6 +3301,41 @@ Item {
                     : (overviewWindow.width > 0 && overviewWindow.height > 0))
             readonly property var frameTracker: DisplayModel.createFrameTracker()
             property bool configuredFrameDrawn: false
+            // One-shot startup warmup on the parked 1x1 surface pre-compiles
+            // GLSL programs (MultiEffect mask/blur, BackdropShadow, gradient
+            // BorderSurface) and uploads the half-scale wallpaper texture at
+            // idle so the first real open avoids cold GPU stalls.
+            property bool shaderWarmupDone: false
+            property bool shaderWarmupArmed: false
+            property bool shaderWarmupSynced: false
+            readonly property bool shaderWarming: !overviewWindow.surfaceActive && !overviewWindow.shaderWarmupDone
+            property bool backdropWarmupDone: false
+            property bool backdropWarmupArmed: false
+            property bool backdropWarmupSynced: false
+            readonly property bool backdropWarming: !overviewWindow.surfaceActive && !overviewWindow.backdropWarmupDone
+                && backdropLoader.active && backdropLoader.item !== null && Boolean(backdropLoader.item.ready) // qmllint disable missing-property
+            function triggerWarmupFrame() {
+                if (overviewWindow.surfaceActive)
+                    return;
+                Qt.callLater(function () {
+                    if (overviewWindow.surfaceActive || !surfaceWindowProbe.Window.window)
+                        return;
+                    if (overviewWindow.shaderWarming)
+                        overviewWindow.shaderWarmupArmed = true;
+                    if (overviewWindow.backdropWarming)
+                        overviewWindow.backdropWarmupArmed = true;
+                    if (overviewWindow.shaderWarmupArmed || overviewWindow.backdropWarmupArmed)
+                        surfaceWindowProbe.Window.window.update();
+                });
+            }
+            onShaderWarmingChanged: {
+                if (overviewWindow.shaderWarming)
+                    overviewWindow.triggerWarmupFrame();
+            }
+            onBackdropWarmingChanged: {
+                if (overviewWindow.backdropWarming)
+                    overviewWindow.triggerWarmupFrame();
+            }
             function scheduleConfiguredFrameDrain(token) {
                 if (token <= 0)
                     return;
@@ -3217,8 +3354,14 @@ Item {
                 });
             }
             onSurfaceActiveChanged: {
-                if (!overviewWindow.surfaceActive)
+                if (overviewWindow.surfaceActive) {
+                    overviewWindow.shaderWarmupArmed = false;
+                    overviewWindow.shaderWarmupSynced = false;
+                    overviewWindow.backdropWarmupArmed = false;
+                    overviewWindow.backdropWarmupSynced = false;
+                } else {
                     overviewWindow.configuredFrameDrawn = false;
+                }
             }
             onSurfaceConfiguredChanged: {
                 var token = DisplayModel.setFrameConfigured(overviewWindow.frameTracker, overviewWindow.surfaceConfigured);
@@ -3283,24 +3426,104 @@ Item {
                 item: overviewWindow.contentItem
             }
 
+            // Tiny 8x8 startup warmup torn down after a single parked swap so
+            // steady-state VRAM overhead is zero while MultiEffect,
+            // BackdropShadow, gradient BorderSurface, and menu font glyphs are
+            // already compiled on this window's graphics context.
+            Loader {
+                id: shaderWarmupLoader
+                width: 8
+                height: 8
+                active: overviewWindow.shaderWarming
+                visible: active
+                sourceComponent: Item {
+                    width: 8
+                    height: 8
+                    Rectangle {
+                        id: warmupMask
+                        width: 8
+                        height: 8
+                        radius: 3
+                        color: "black"
+                        visible: false
+                        layer.enabled: true
+                        layer.smooth: true
+                    }
+                    Rectangle {
+                        width: 8
+                        height: 8
+                        color: "#222222"
+                        layer.enabled: true
+                        layer.effect: MultiEffect {
+                            maskEnabled: true
+                            maskSource: warmupMask
+                            maskThresholdMin: 0.5
+                            maskSpreadAtMin: 1
+                        }
+                    }
+                    Text {
+                        text: "Aa01⌕"
+                        textFormat: Text.PlainText
+                        color: Commons.Color.menu.text
+                        font.family: Style.font.menuFamily
+                        font.pixelSize: Style.font.body
+                        layer.enabled: true
+                        layer.effect: BackdropShadow {}
+                    }
+                    Ui.BorderSurface {
+                        width: 8
+                        height: 8
+                        radius: 2
+                        color: "transparent"
+                        borderSpec: {
+                            var spec = Border.flat("#ffffff", 2);
+                            spec.gradient = Border.resolvedGradient("#ffffffff #888888ff 270deg", "transparent", 1);
+                            return spec;
+                        }
+                    }
+                }
+            }
+
             // In Glide it is also the cover that hides the real windows while the
             // overview is open: up before the previews leave them, down only once
-            // they have flown back. Sized from layoutWidth/Height so decoding and
-            // texture upload never start at the parked 1x1 size.
+            // they have flown back. Kept mounted on the persistent window while
+            // wallpaper backdrop mode is active so its half-scale texture and
+            // MultiEffect blur pipelines stay warm across cold and warm opens.
             Loader {
+                id: backdropLoader
+                readonly property bool blurredRegime: root.effectiveBackgroundBlur > 0
                 width: overviewWindow.layoutWidth
                 height: overviewWindow.layoutHeight
-                active: root.wallpaperBackdrop && overviewWindow.surfaceActive
-                visible: overviewWindow.surfaceConfigured
-                opacity: root.glideCover
+                active: root.wallpaperBackdrop
+                visible: overviewWindow.surfaceConfigured || overviewWindow.backdropWarming
+                opacity: overviewWindow.surfaceActive ? root.glideCover : 1
+                onActiveChanged: {
+                    overviewWindow.backdropWarmupArmed = false;
+                    overviewWindow.backdropWarmupSynced = false;
+                    overviewWindow.backdropWarmupDone = false;
+                }
+                onBlurredRegimeChanged: {
+                    if (!overviewWindow.surfaceActive) {
+                        overviewWindow.backdropWarmupArmed = false;
+                        overviewWindow.backdropWarmupSynced = false;
+                        overviewWindow.backdropWarmupDone = false;
+                    }
+                }
                 sourceComponent: WallpaperBackdrop {
                     source: wallpaperSource.source
                     blur: root.effectiveBackgroundBlur
-                    blurStrength: root.glideBackdrop
+                    blurStrength: overviewWindow.surfaceActive ? root.glideBackdrop : 1
                     // The screen's ratio, as the cached copy above uses: the window's can
                     // start at 1 and change once the compositor sends its scale.
                     pixelRatio: overviewWindow.modelData.devicePixelRatio
                     color: Qt.rgba(Commons.Color.background.r, Commons.Color.background.g, Commons.Color.background.b, 1)
+                    onSourceChanged: {
+                        if (!overviewWindow.surfaceActive) {
+                            overviewWindow.backdropWarmupArmed = false;
+                            overviewWindow.backdropWarmupSynced = false;
+                            overviewWindow.backdropWarmupDone = false;
+                        }
+                    }
                 }
             }
 
@@ -3321,6 +3544,8 @@ Item {
                     var token = DisplayModel.resetFrameTracker(overviewWindow.frameTracker);
                     if (token > 0 && overviewWindow.surfaceConfigured)
                         overviewWindow.scheduleConfiguredFrameDrain(token);
+                    if (surfaceWindowProbe.Window.window && (overviewWindow.shaderWarming || overviewWindow.backdropWarming))
+                        overviewWindow.triggerWarmupFrame();
                 }
                 Window.onActiveChanged: {
                     if (overviewWindow.surfaceActive
@@ -3331,12 +3556,29 @@ Item {
                 Connections {
                     target: surfaceWindowProbe.Window.window
                     function onAfterSynchronizing() {
+                        if (overviewWindow.shaderWarmupArmed && overviewWindow.shaderWarming)
+                            overviewWindow.shaderWarmupSynced = true;
+                        if (overviewWindow.backdropWarmupArmed && overviewWindow.backdropWarming)
+                            overviewWindow.backdropWarmupSynced = true;
                         DisplayModel.recordFrameSynchronized(overviewWindow.frameTracker);
                     }
                     function onFrameSwapped() {
+                        if (overviewWindow.shaderWarmupSynced && !overviewWindow.shaderWarmupDone) {
+                            overviewWindow.shaderWarmupArmed = false;
+                            overviewWindow.shaderWarmupSynced = false;
+                            overviewWindow.shaderWarmupDone = true;
+                        }
+                        if (overviewWindow.backdropWarmupSynced && !overviewWindow.backdropWarmupDone) {
+                            overviewWindow.backdropWarmupArmed = false;
+                            overviewWindow.backdropWarmupSynced = false;
+                            overviewWindow.backdropWarmupDone = true;
+                        }
                         if (DisplayModel.recordFrameSwapped(overviewWindow.frameTracker)
-                                && overviewWindow.surfaceConfigured && !overviewWindow.configuredFrameDrawn)
+                                && overviewWindow.surfaceConfigured && !overviewWindow.configuredFrameDrawn) {
                             overviewWindow.configuredFrameDrawn = true;
+                            if (backdropLoader.active && backdropLoader.item && backdropLoader.item.ready) // qmllint disable missing-property
+                                overviewWindow.backdropWarmupDone = true;
+                        }
                     }
                 }
             }
@@ -3664,12 +3906,40 @@ Item {
 
                     Loader {
                         id: workspaceStripLoader
+                        readonly property real availableWidth: workspaceStripLoader.width > 0
+                            ? workspaceStripLoader.width
+                            : Math.max(0, overviewWindow.layoutWidth - Style.spacing.sm * 2 - Style.space(64) * 2)
+                        readonly property real reservedHeight: {
+                            if (!root.workspaceStrip || !overviewWindow.hasGrid)
+                                return 0;
+                            var display = ScreenLayout.named(root.displays, overviewWindow.screenName)
+                                || { width: 0, height: 0 };
+                            return WorkspaceModel.stripHeight(
+                                workspaceStripLoader.availableWidth,
+                                root.stripWorkspacesForScreen(overviewWindow.screenName).length,
+                                root.newWorkspaceIdForScreen(overviewWindow.screenName) > 0,
+                                display.width,
+                                display.height,
+                                root.displays.length,
+                                Style.spacing.md,
+                                Style.space(22),
+                                Style.space(24),
+                                Style.space(84),
+                                Style.space(28));
+                        }
                         Layout.fillWidth: true
                         Layout.leftMargin: Style.space(64)
                         Layout.rightMargin: Style.space(64)
-                        Layout.preferredHeight: item ? item.implicitHeight : 0 // qmllint disable missing-property
+                        Layout.preferredHeight: item ? item.implicitHeight : reservedHeight // qmllint disable missing-property
+                        // Reserve the strip's exact height immediately so the
+                        // grid never shifts, but defer instantiating its
+                        // thumbnails and MultiEffect masks until the first
+                        // fullscreen frame has swapped (or immediately when
+                        // animations are disabled) so animation frames stay
+                        // stutter-free.
                         active: root.workspaceStrip && overviewWindow.hasGrid
-                        visible: active
+                            && (overviewWindow.configuredFrameDrawn || Style.reduceMotion)
+                        visible: root.workspaceStrip && overviewWindow.hasGrid
                         opacity: root.glideChrome
 
                         sourceComponent: WorkspaceStrip {

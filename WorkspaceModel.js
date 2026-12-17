@@ -128,3 +128,21 @@ function stackLevel(ipc) {
         return 2000 + recency;
     return (ipc && ipc.floating ? 1000 : 0) + recency;
 }
+
+// Thumbnail height that fits the strip's available width, clamped between min
+// and max. Shared between WorkspaceStrip and Overview's deferred loader so the
+// reserved height matches the loaded strip to the pixel.
+function stripThumbHeight(availableWidth, workspaceCount, canAdd, aspect, gap, minHeight, maxHeight) {
+    var count = Math.max(0, Number(workspaceCount) || 0);
+    var extra = canAdd ? 1 : 0;
+    var gaps = gap * Math.max(0, count + extra - 1);
+    var units = count * aspect + extra;
+    var fit = units > 0 ? (availableWidth - gaps) / units : maxHeight;
+    return Math.max(minHeight, Math.min(maxHeight, fit));
+}
+
+function stripHeight(availableWidth, workspaceCount, canAdd, displayWidth, displayHeight, displayCount, gap, labelHeight, minHeight, maxHeight, displayTileHeight) {
+    var aspect = displayWidth > 0 && displayHeight > 0 ? displayWidth / displayHeight : 16 / 9;
+    var displayRow = displayCount > 1 ? displayTileHeight + gap : 0;
+    return displayRow + stripThumbHeight(availableWidth, workspaceCount, canAdd, aspect, gap, minHeight, maxHeight) + labelHeight;
+}

@@ -359,16 +359,36 @@ Ui.BorderSurface {
             Layout.fillHeight: true
 
             // Lift's glow behind the selected preview. Loaded only in lift
-            // selection mode so outline mode creates no extra blur effect.
+            // selection mode and deferred until the card has been lifted once,
+            // keeping launch free of N-1 unused blur effects while preserving
+            // both the 130 ms fade-in and fade-out transitions.
             Loader {
+                id: liftGlowLoader
+                // Set imperatively, never bound: a binding would drop the glow
+                // without its fade-out when the card it starts on is deselected.
+                property bool used: false
+                Component.onCompleted: used = card.lifted
+                Connections {
+                    target: card
+                    function onLiftedChanged() {
+                        if (card.lifted)
+                            liftGlowLoader.used = true;
+                    }
+                    function onLiftSelectionChanged() {
+                        if (!card.liftSelection)
+                            liftGlowLoader.used = false;
+                    }
+                }
                 anchors.fill: previewFrame
                 anchors.margins: -Style.space(4)
-                active: card.liftSelection
+                active: card.liftSelection && liftGlowLoader.used
                 sourceComponent: Component {
                     Rectangle {
+                        property bool ready: !card.controller.motionSettled
+                        Component.onCompleted: ready = true
                         radius: previewFrame.radius + Style.space(4)
                         color: Commons.Color.accent
-                        opacity: card.lifted ? 0.85 * card.glideChrome : 0
+                        opacity: ready && card.lifted ? 0.85 * card.glideChrome : 0
                         visible: opacity > 0
                         layer.enabled: visible
                         layer.effect: MultiEffect {

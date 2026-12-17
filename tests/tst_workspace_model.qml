@@ -83,4 +83,15 @@ TestCase {
         compare(WorkspaceModel.windowsByWorkspace(tops, {a2: {}})[3], [tops[0], tops[1]]);
         compare(WorkspaceModel.windowsByWorkspace(tops, {a1: {hidden: true}})[3], [tops[1]]);
     }
+
+    function test_stripHeightMatchesDisplayRowAndShrinkingThumbnails() {
+        // Single display with plenty of width clamps thumbnails at maxHeight.
+        compare(WorkspaceModel.stripHeight(1600, 3, true, 1920, 1080, 1, 12, 22, 24, 84, 28), 84 + 22);
+        // Multi-display adds the display selector row height + gap.
+        compare(WorkspaceModel.stripHeight(1600, 3, true, 1920, 1080, 2, 12, 22, 24, 84, 28), 28 + 12 + 84 + 22);
+        // Very narrow width shrinks thumbnails down to minHeight.
+        compare(WorkspaceModel.stripHeight(120, 6, true, 1920, 1080, 1, 12, 22, 24, 84, 28), 24 + 22);
+        // Zero workspaces and no add tile keeps maxHeight.
+        compare(WorkspaceModel.stripHeight(1600, 0, false, 0, 0, 1, 12, 22, 24, 84, 28), 84 + 22);
+    }
 }

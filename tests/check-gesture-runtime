@@ -9,7 +9,8 @@ trap 'rm -rf "$test_dir"' EXIT
 functions=(
   runGesture beginGestureTrack updateGestureTrack applyGestureTrack endGestureTrack releaseGestureTrack
   open openOverview showOverview switchOverviewMode runCornerAction payloadOptions appKeysFor showsOverviewMode
-  prepareOpenSurface animateMotionTo completeMotion stopGlideGate
+  requestedBackgroundBlur stopBackgroundBlurSession syncBackgroundBlurResident sendBackgroundBlurCommand requestBackgroundBlurOpen requestBackgroundBlurClose
+  prepareOpenSurface animateMotionTo completeMotion stopGlideGate checkGlideGate
   dismiss startDismiss beginExitMotion releaseBlurredSurface finishDismiss
 )
 objects=(gestureTrackTimeout overviewMotionAnimation glideGate)
