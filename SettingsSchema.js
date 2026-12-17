@@ -18,6 +18,14 @@ function cornerActionOptions() {
     ];
 }
 
+// What a swipe left and right can do.
+function sideActionOptions() {
+    return [
+        { label: "Workspaces", value: "workspaces" },
+        { label: "Off", value: "off" }
+    ];
+}
+
 // One entry per simple setting stored in the plugin's shell.json entry. Reading,
 // setting, IPC validation, and the settings pages all derive from this table.
 // A spec with `options` is an enum, one with `min`/`max` an integer, and one
@@ -121,6 +129,14 @@ var specs = {
     gesture4Pinch: { fallback: "off", options: cornerActionOptions() },
     gesture3Spread: { fallback: "off", options: cornerActionOptions() },
     gesture4Spread: { fallback: "off", options: cornerActionOptions() },
+    // The swipe left and right, whose one action is Hyprland's swipe between
+    // workspaces, at a percentage of Hyprland's speed.
+    gesture3Side: { fallback: "off", options: sideActionOptions() },
+    gesture4Side: { fallback: "off", options: sideActionOptions() },
+    workspaceSwipeSpeed: { fallback: 100, min: 25, max: 200 },
+    // Whether Omarchy's three-finger swipe between workspaces rests while
+    // Exposé is open.
+    pauseWorkspaceSwipes: { fallback: false },
     livePreviews: { fallback: true },
     moveCursorToWindow: { fallback: true },
     // Whether a gesture that opens or closes the overview follows the fingers.

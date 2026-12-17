@@ -5,11 +5,16 @@
 // Hyprland owns gestures, so Exposé registers the ones with an action through
 // the trackpad-gestures helper, and Hyprland sends back an event naming the
 // gesture, which runs whatever action it has then.
+//
+// The swipe left and right is the odd one: its only action is Hyprland's own
+// swipe between workspaces, which sends nothing back.
 
-// Hyprland names pinches by zoom: fingers coming together zoom out.
+// Hyprland names pinches by zoom: fingers coming together zoom out. "side" is
+// the helper's word for left and right together.
 var kinds = [
     { name: "up", key: "Up", direction: "up" },
     { name: "down", key: "Down", direction: "down" },
+    { name: "side", key: "Side", direction: "side" },
     { name: "pinch", key: "Pinch", direction: "pinchout" },
     { name: "spread", key: "Spread", direction: "pinchin" }
 ];
@@ -18,6 +23,26 @@ var fingerCounts = [3, 4];
 
 // The custom event a gesture sends, followed by its slot.
 var eventPrefix = "expose.window-overview:gesture:";
+
+// What omarchy-gestures.lua sends with every run of the helper: the gestures
+// Omarchy defines, as "3-up,3-down,4-left,...", empty when it defines none.
+var omarchyPrefix = "expose.window-overview:omarchy-gestures:";
+
+// And when input.lua still has the line that used to set the workspace swipe
+// up, followed by 1 where Omarchy has gestures, or 0.
+var legacyPrefix = "expose.window-overview:legacy-workspace-gesture:";
+
+// The settings that do what that line did, given its event's data after the
+// prefix and the stored settings: it paused Omarchy's three-finger swipe, or
+// set Hyprland's up where Omarchy had none. Null once the pause is stored
+// either way, since then this has happened. Fingers and a speed the line
+// asked for are not carried over: four fingers take a gesture of Omarchy's,
+// which is for the grid to choose.
+function legacyWorkspaceGesture(entry, text) {
+    if (!/^[01]$/.test(String(text)) || !entry || entry.pauseWorkspaceSwipes !== undefined)
+        return null;
+    return text === "1" ? { pauseWorkspaceSwipes: true } : { pauseWorkspaceSwipes: false, gesture3Side: "workspaces" };
+}
 
 // A slot is one gesture on one finger count, as "4-up" or "3-pinch".
 function slotFor(fingers, kind) { return fingers + "-" + kind; }
@@ -55,10 +80,48 @@ function commandFor(entry, slot) {
     return typeof stored === "string" ? stored.trim() : "";
 }
 
-// One trackpad-gestures argument: "<slot>:<fingers>:<direction>:<mode>".
-function helperArgument(slot, mode) {
+// One trackpad-gestures argument: "<slot>:<fingers>:<direction>:<mode>", and
+// ":take" for a gesture that takes the place of Omarchy's.
+function helperArgument(slot, mode, take) {
     var p = parts(slot);
-    return [slot, p.fingers, p.kind.direction, mode].join(":");
+    return [slot, p.fingers, p.kind.direction, mode].concat(take ? ["take"] : []).join(":");
+}
+
+// The gestures of Omarchy's a slot shares its fingers and direction with, as
+// omarchy-gestures.lua names them: one, the two ways of a swipe left and
+// right, or none for a pinch, which Omarchy does not use.
+function omarchyKeys(slot) {
+    var p = parts(slot);
+    if (p.kind.name === "side")
+        return [p.fingers + "-left", p.fingers + "-right"];
+    return p.kind.name === "up" || p.kind.name === "down" ? [p.fingers + "-" + p.kind.name] : [];
+}
+
+// What Omarchy's default gesture on a slot is called in the settings, by the
+// end of its translation key, or "other" for one this list does not know.
+var omarchyDefaults = {
+    "3-up": "console",
+    "3-down": "menu",
+    "4-down": "fullscreen",
+    "3-side": "switchWorkspace",
+    "4-side": "moveWindow"
+};
+
+// What a cell of the settings grid shows for a slot, given the action stored
+// or defaulted for it, what the helper last printed (its state, and whether
+// it took Omarchy's gesture), and the gestures Omarchy defines:
+//
+//   value    the action to show as chosen. "off" while Omarchy's gesture runs,
+//            which a default of Exposé's does not take the place of.
+//   omarchy  Omarchy's default there, as omarchyDefaults names it, or "" when
+//            "off" leaves nothing: choosing "off" then means that default.
+//   inUse    a gesture of the user's own is in the way.
+function cell(slot, action, state, took, defined) {
+    var theirs = omarchyKeys(slot).some(function (key) { return (defined || []).indexOf(key) !== -1; });
+    var name = theirs ? (omarchyDefaults[slot] || "other") : "";
+    if (state === "taken")
+        return theirs && !took ? { value: "off", omarchy: name, inUse: false } : { value: action, omarchy: "", inUse: true };
+    return { value: action, omarchy: took ? name : "", inUse: false };
 }
 
 // While Exposé opens or closes, a gesture that does it follows the fingers,

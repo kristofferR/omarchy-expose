@@ -1,7 +1,7 @@
 #!/bin/bash
 # Registers Exposé's trackpad gestures with Hyprland and reports which are free.
 #
-# Usage: trackpad-gestures <slot>:<fingers>:<direction>:<on|follow|probe>...
+# Usage: trackpad-gestures [speed:<percent>] [pause:<0|1>] <slot>:<fingers>:<direction>:<on|follow|probe>[:take]...
 #
 # Each gesture is first removed, in case an earlier run registered it. "on"
 # registers it again, "follow" likewise and reporting every movement; "probe"
@@ -9,28 +9,103 @@
 # gesture: "<slot> on", "<slot> free", "<slot> taken", or "<slot> failed".
 # Taken means Hyprland refused it because a gesture of the user's or Omarchy's
 # comes first; failed is any other error, such as Hyprland not answering.
+#
+# "take" first removes Omarchy's default gesture on those fingers and that
+# direction, for a gesture chosen in Settings; the line then ends in
+# " omarchy". Every run starts by putting back what the last one took, so a
+# gesture no longer chosen is Omarchy's again. See omarchy-gestures.lua.
+#
+# The direction "side" is the swipe left and right: "on" sets up Hyprland's
+# workspace swipe on those fingers, at "speed" percent of Hyprland's own.
+# "pause:1" keeps Omarchy's three-finger swipe idle while Exposé is open.
 set -uo pipefail
 
-# Hyprland loads the Lua file from its own working directory, so the path is absolute.
-helper="$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/trackpad-gestures.lua"
+# Hyprland loads the Lua files from its own working directory, so the paths are absolute.
+dir="$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+helper="$dir/trackpad-gestures.lua"
+omarchy="$dir/omarchy-gestures.lua"
 
 run_gesture() {
   timeout --signal=TERM --kill-after=1 2 \
     hyprctl eval "dofile([==[$helper]==])('$1', $2, '$3', '$4')" 2>&1
 }
 
+run_omarchy() {
+  timeout --signal=TERM --kill-after=1 2 hyprctl eval "dofile([==[$omarchy]==])($1)" 2>&1
+}
+
+# Removes Omarchy's gesture on those fingers and that direction. One it does
+# not define, or that the config has already removed, is not Exposé's to put
+# back.
+take() {
+  run_omarchy "'take', $1, '$2'" >/dev/null && return 0
+  run_omarchy "'untake', $1, '$2'" >/dev/null
+  return 1
+}
+
+percent=100
+pause=0
+specs=()
 for spec in "$@"; do
-  IFS=: read -r slot fingers direction mode <<<"$spec"
-  if [[ ! $slot =~ ^[0-9]-[a-z]+$ || ! $fingers =~ ^[0-9]$ || ! $direction =~ ^[a-z]+$ || ! $mode =~ ^(on|follow|probe)$ ]]; then
+  if [[ $spec =~ ^speed:([1-9][0-9]{1,2})$ ]]; then
+    percent=${BASH_REMATCH[1]}
+  elif [[ $spec =~ ^pause:([01])$ ]]; then
+    pause=${BASH_REMATCH[1]}
+  elif [[ $spec =~ ^[0-9]-[a-z]+:[0-9]:[a-z]+:(on|follow|probe)(:take)?$ ]]; then
+    specs+=("$spec")
+  else
     echo "trackpad-gestures: invalid gesture $spec" >&2
     exit 2
   fi
-  run_gesture "$slot" "$fingers" "$direction" off >/dev/null
-  if output=$(run_gesture "$slot" "$fingers" "$direction" "$mode"); then
-    [[ $mode == probe ]] && echo "$slot free" || echo "$slot on"
-  elif [[ $output == *"overshadowed by a previous gesture"* ]]; then
-    echo "$slot taken"
+done
+
+# Exposé's own gestures go first, so that Omarchy's can come back.
+for spec in "${specs[@]}"; do
+  IFS=: read -r slot fingers direction mode _ <<<"$spec"
+  [[ $direction == side ]] || run_gesture "$slot" "$fingers" "$direction" off >/dev/null
+done
+run_omarchy "'begin'" >/dev/null
+
+declare -A took=()
+swipe_on_three=0
+for spec in "${specs[@]}"; do
+  IFS=: read -r slot fingers direction mode taking <<<"$spec"
+  [[ $direction == side && $mode == on && $fingers == 3 ]] && swipe_on_three=1
+  [[ -n $taking ]] || continue
+  if [[ $direction == side ]]; then
+    take "$fingers" left && took[$slot]=1
+    take "$fingers" right && took[$slot]=1
   else
-    echo "$slot failed"
+    take "$fingers" "$direction" && took[$slot]=1
   fi
+done
+if ((pause && !swipe_on_three)); then
+  for direction in left right; do
+    take 3 "$direction" && run_omarchy "'pause', 3, '$direction'" >/dev/null
+  done
+fi
+
+for spec in "${specs[@]}"; do
+  IFS=: read -r slot fingers direction mode _ <<<"$spec"
+  if [[ $direction == side && $mode == on ]]; then
+    if output=$(run_omarchy "'swipe', $fingers, $percent / 100"); then
+      state=on
+    elif [[ $output == *"overshadowed by a previous gesture"* ]]; then
+      run_omarchy "'refused', $fingers" >/dev/null
+      state=taken
+    else
+      state=failed
+    fi
+  else
+    # Something on a swipe to the left stands for both ways.
+    [[ $direction == side ]] && direction=left
+    if output=$(run_gesture "$slot" "$fingers" "$direction" "$mode"); then
+      [[ $mode == probe ]] && state=free || state=on
+    elif [[ $output == *"overshadowed by a previous gesture"* ]]; then
+      state=taken
+    else
+      state=failed
+    fi
+  fi
+  echo "$slot $state${took[$slot]:+ omarchy}"
 done
