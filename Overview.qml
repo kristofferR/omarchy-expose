@@ -188,10 +188,14 @@ Item {
     // Trackpad gestures: what each slot does and its command (see Gestures.js),
     // and whether Hyprland let Exposé have it: "on", "free", "taken", or
     // "failed" when the helper could not tell.
+    // What a slot has stored, or Omarchy's gesture where Omarchy defines one,
+    // and Exposé's own default elsewhere; see Gestures.actionFor.
     readonly property var gestureActions: {
         var actions = {};
         Gestures.slots.forEach(function (slot) {
-            actions[slot] = SettingsSchema.read(root.pluginEntry, Gestures.keyFor(slot));
+            var key = Gestures.keyFor(slot);
+            var stored = root.pluginEntry && root.pluginEntry[key] !== undefined ? SettingsSchema.read(root.pluginEntry, key) : undefined;
+            actions[slot] = Gestures.actionFor(slot, stored, SettingsSchema.spec(key).fallback, root.omarchyGestures);
         });
         return actions;
     }
@@ -203,17 +207,32 @@ Item {
         return commands;
     }
     property var gestureStates: ({})
-    // The slots to register, as text so that only a change to which ones have
-    // an action, or which follow the fingers, registers them again; the action
-    // itself is read when one fires. Nothing is registered while the settings
-    // are unreadable.
-    readonly property string gestureRegistration: pluginSettings.ready
-        ? "ready:" + Gestures.slots.filter(function (slot) { return root.gestureActions[slot] !== "off"; })
-            .map(function (slot) { return slot + ":" + root.gestureHelperMode(slot); }).join(",")
-        : ""
+    // The gestures Omarchy defines, as omarchy-gestures.lua names them.
+    property var omarchyGestures: []
+    // What the settings grid shows for a slot; see Gestures.cell.
+    function gestureCell(slot) {
+        return Gestures.cell(slot, root.gestureActions[slot] || "off", root.gestureStates[slot] || "");
+    }
+    // The swipe between workspaces that a swipe left and right sets up, at a
+    // percentage of Hyprland's speed, and whether Omarchy's own three-finger
+    // swipe rests while Exposé is open.
+    readonly property int workspaceSwipeSpeed: SettingsSchema.read(root.pluginEntry, "workspaceSwipeSpeed")
+    readonly property bool pauseWorkspaceSwipes: SettingsSchema.read(root.pluginEntry, "pauseWorkspaceSwipes")
+    readonly property bool workspaceSwipeChosen: root.gestureActions["3-side"] === "workspaces" || root.gestureActions["4-side"] === "workspaces"
+    // The helper's arguments, as text so that only a change to what it sets
+    // up runs it again; an action itself is read when its gesture fires.
+    // Nothing is registered while the settings are unreadable.
+    readonly property var gestureHelperArguments: ["speed:" + root.workspaceSwipeSpeed, "pause:" + (pluginSettings.ready && root.pauseWorkspaceSwipes ? 1 : 0)]
+        .concat(Gestures.slots.map(function (slot) {
+            var action = pluginSettings.ready ? root.gestureActions[slot] : "off";
+            return Gestures.helperArgumentFor(slot, action, root.gestureHelperMode(slot), root.omarchyGestures,
+                pluginSettings.ready && root.pauseWorkspaceSwipes);
+        }))
+    readonly property string gestureRegistration: pluginSettings.ready ? "ready:" + root.gestureHelperArguments.join(",") : ""
 
     // "follow" for a slot whose fingers the overview follows, which then
-    // reports every movement; "on" for one that only says it was recognized.
+    // reports every movement; "on" for one that only says it was recognized,
+    // and for the swipe between workspaces.
     function gestureHelperMode(slot) {
         return root.gestureFollowsFingers && Gestures.followsFingers(root.gestureActions[slot]) ? "follow" : "on";
     }
@@ -227,10 +246,7 @@ Item {
             gestureSync.queued = true;
             return;
         }
-        gestureSync.command = [root.pluginDir + "/trackpad-gestures"].concat(Gestures.slots.map(function (slot) {
-            var wanted = pluginSettings.ready && root.gestureActions[slot] !== "off";
-            return Gestures.helperArgument(slot, wanted ? root.gestureHelperMode(slot) : "probe");
-        }));
+        gestureSync.command = [root.pluginDir + "/trackpad-gestures"].concat(root.gestureHelperArguments);
         gestureSync.running = true;
     }
 
@@ -248,11 +264,37 @@ Item {
             }
         }
         onExited: {
+            // A run can define the open hook in Hyprland's Lua for the first
+            // time, as after a config reload, so look for it again.
+            root.probeWorkspaceGesture();
             if (!queued)
                 return;
             queued = false;
             root.syncGestures();
         }
+    }
+
+    // An Exposé line in input.lua used to set the workspace swipe up; see
+    // Gestures.legacyWorkspaceGesture.
+    function adoptLegacyWorkspaceGesture(text) {
+        var settings = pluginSettings.ready ? Gestures.legacyWorkspaceGesture(root.pluginEntry, text) : null;
+        for (var name in settings || {})
+            root.updatePluginSetting(name, settings[name]);
+    }
+
+    // Before Omarchy's gestures could be chosen, Off on a gesture of Omarchy's
+    // meant Exposé leaving it alone. Now Off means off, so once, where Omarchy
+    // defines the gesture, a stored Off becomes Omarchy's own.
+    function migrateOmarchyGestureCells() {
+        var entry = root.pluginEntry;
+        if (!pluginSettings.ready || !entry || entry.gestureOmarchyCells !== undefined || root.omarchyGestures.length === 0)
+            return;
+        Gestures.slots.forEach(function (slot) {
+            var key = Gestures.keyFor(slot), home = Gestures.omarchyActionAt(slot);
+            if (home && entry[key] === "off" && Gestures.omarchyDefines(slot, root.omarchyGestures))
+                root.updatePluginSetting(key, home);
+        });
+        root.updatePluginSetting("gestureOmarchyCells", true);
     }
 
     function runGesture(slot) {
@@ -487,6 +529,8 @@ Item {
     property real backgroundBlurPreview: -1
     property real backgroundDimPreview: -1
     property real hotCornerDelayPreview: -1
+    property real workspaceSwipeSpeedPreview: -1
+    readonly property int effectiveWorkspaceSwipeSpeed: root.workspaceSwipeSpeedPreview >= 0 ? Math.round(root.workspaceSwipeSpeedPreview) : root.workspaceSwipeSpeed
     readonly property real effectiveBackgroundBlur: root.backgroundBlurPreview >= 0 ? root.backgroundBlurPreview : root.backgroundBlur
     // Glide always rests on the wallpaper: its previews are the windows, so the
     // windows themselves must not show behind the grid.
@@ -1600,6 +1644,7 @@ Item {
         root.backgroundBlurPreview = -1;
         root.backgroundDimPreview = -1;
         root.hotCornerDelayPreview = -1;
+        root.workspaceSwipeSpeedPreview = -1;
         root.settingsCategoryIndex = Number(categoryIndex) || 0;
         root.settingsOpen = true;
         Qt.callLater(root.focusKeyboardSurface);
@@ -1614,6 +1659,7 @@ Item {
         root.backgroundBlurPreview = -1;
         root.backgroundDimPreview = -1;
         root.hotCornerDelayPreview = -1;
+        root.workspaceSwipeSpeedPreview = -1;
         if (restoreKeyboardFocus)
             Qt.callLater(function () {
                 if (root.opened)
@@ -3051,6 +3097,14 @@ Item {
                 root.toggle();
             if (event && event.name === "custom" && String(event.data).indexOf(Gestures.eventPrefix) === 0)
                 root.runGesture(String(event.data).slice(Gestures.eventPrefix.length));
+            if (event && event.name === "custom" && String(event.data).indexOf(Gestures.omarchyPrefix) === 0) {
+                var defined = String(event.data).slice(Gestures.omarchyPrefix.length);
+                if (defined !== root.omarchyGestures.join(","))
+                    root.omarchyGestures = defined ? defined.split(",") : [];
+                root.migrateOmarchyGestureCells();
+            }
+            if (event && event.name === "custom" && String(event.data).indexOf(Gestures.legacyPrefix) === 0)
+                root.adoptLegacyWorkspaceGesture(String(event.data).slice(Gestures.legacyPrefix.length));
             if (event && event.name === "custom" && String(event.data).indexOf(Gestures.updatePrefix) === 0) {
                 var update = Gestures.parseUpdate(String(event.data).slice(Gestures.updatePrefix.length));
                 if (update)
@@ -3290,7 +3344,8 @@ Item {
         // Every gesture as JSON: { "4-up": { "action": "all-windows", "state": "on" }, ... },
         // where state is on, free (no action), taken (Hyprland gave it to
         // another gesture), failed (the check itself failed), or unknown
-        // before the first check.
+        // before the first check. An action of Omarchy's, as omarchy-menu, is
+        // one of its default gestures; see Gestures.omarchyHomes.
         function gestures(): string {
             var result = {};
             Gestures.slots.forEach(function (slot) {
@@ -3298,6 +3353,10 @@ Item {
             });
             return JSON.stringify(result);
         }
+        // The speed of the swipe between workspaces, as a percentage of
+        // Hyprland's, and whether Omarchy's own swipe rests while Exposé is open.
+        function workspaceSwipeSpeed(value: real): string { return root.setSettingFromIpc("workspaceSwipeSpeed", value); }
+        function pauseWorkspaceSwipes(mode: string): string { return root.setSettingFromIpc("pauseWorkspaceSwipes", mode); }
         function moveCursorToWindow(mode: string): string { return root.setSettingFromIpc("moveCursorToWindow", mode); }
         function gestureFollowsFingers(mode: string): string { return root.setSettingFromIpc("gestureFollowsFingers", mode); }
         function minimizeFloatingOnTiledActivation(mode: string): string { return root.setSettingFromIpc("minimizeFloatingOnTiledActivation", mode); }

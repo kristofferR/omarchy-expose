@@ -24,16 +24,24 @@ asks for is in `en.json` and every key there is asked for; option labels match
 place as Omarchy does on a theme switch, and checks that the icon on screen
 changes. It also checks that a link to the user's own icon, unknown names, and
 an Omarchy without drawn icons are left to the icon theme.
-`tests/check-gestures.lua` loads `workspace-gesture.lua` into a model of
-Hyprland's gesture table, after the installed Omarchy's default gestures and
-without them. It checks that workspace swipes do nothing while Exposé is open,
-that Omarchy's own swipe is otherwise unchanged, and that no gesture is refused
-or removed twice, which Hyprland reports as a config error. It then runs
-`trackpad-gestures.lua` as the `trackpad-gestures` helper does at runtime:
-Exposé's swipes and pinches fire whether or not it is open, a gesture of the
-user's or Omarchy's wins and is reported as taken, a probe leaves nothing
-behind, and removal leaves the user's gestures alone. `tst_gestures.qml` checks
-that every gesture has a setting and maps pinch and spread to Hyprland's names.
+`tests/check-gestures.lua` runs `omarchy-gestures.lua` and
+`trackpad-gestures.lua` in a model of Hyprland's gesture table, phase by phase
+as the `trackpad-gestures` helper does, after the installed Omarchy's default
+gestures and without them. It checks that with nothing chosen Exposé takes
+nothing, so a default of its own waits behind a gesture of Omarchy's; that a
+chosen gesture takes the place of Omarchy's on its fingers and only that one,
+that Omarchy's gestures run as Omarchy defines them wherever they are placed;
+and that undoing the choice puts back what Omarchy's own file defines, never a
+gesture the config had already removed. The swipe between workspaces rests
+while Exposé is open, and so does Omarchy's own once asked to, which then also
+ignores a swipe libinput cancels, as three-finger drag does. A gesture of the
+user's in the way is reported as taken and left alone, and the line older
+setups have in `input.lua` only leaves a note for the next run. Exposé's
+swipes and pinches fire whether or not it is open, and a probe leaves nothing
+behind. `tst_gestures.qml` checks that every gesture has a setting, maps pinch
+and spread to Hyprland's names, what each cell of the settings grid shows
+beside Omarchy's defaults, and that the old `input.lua` line becomes settings
+once.
 `./tests/check-blur-lock` checks the blur helper with a temporary runtime directory
 and fake `hyprctl`: planted symlinks and invalid lock paths cannot damage files or
 change compositor settings, and concurrent sessions serialize through restoration.

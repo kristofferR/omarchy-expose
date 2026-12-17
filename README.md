@@ -20,7 +20,7 @@ Or find it as **Exposé** in the [Omarchy plugin marketplace](https://plugins.om
 - **Multi-monitor layouts.** Every display blurs and dims. All displays puts every window in one grid on the opening display; This display limits that grid to its own windows; Each display opens a separate grid of its own windows on every display.
 - **Built for Omarchy.** Runs inside Omarchy Shell, follows the active theme and language, and adds no packages, services, or daemons.
 - **Hot corners, the macOS way.** Give each screen corner its own action, as in macOS **Desktop & Dock → Hot Corners**: **All windows** (Mission Control), **App windows** (Application Windows: just the focused app's windows, minimized ones included), or **Desktop** (Show Desktop). Uses the outermost display by default, with an option for all displays.
-- **Trackpad gestures.** Swipe up with four fingers for every window, and down for the app's windows where Omarchy's own four-finger swipe down is off, as Mission Control and App Exposé do on a Mac. Swipes and pinches on three or four fingers can each run any hot corner action.
+- **Trackpad gestures.** Swipe up with four fingers for every window, as Mission Control does on a Mac. Swipes and pinches on three or four fingers can each run any hot corner action, and Omarchy's own gestures stay until you choose something else in their place.
 
 Everything is tunable from the built-in Settings panel and over IPC, and changes apply instantly.
 
@@ -37,7 +37,7 @@ The underlying Quickshell, Hyprland, Bash, and coreutils support ships with Omar
 omarchy plugin add https://github.com/kristofferR/omarchy-expose.git --enable
 ```
 
-That's it: the top-left hot corner and a four-finger swipe up work right away, and so does a four-finger swipe down for App windows once Omarchy's own (fullscreen) is off. Choose an action for each corner and gesture under **Settings → Corners & gestures**, or see [Hot corners](#hot-corners) and [Trackpad gestures](#trackpad-gestures). Optionally, bind keys in `~/.config/hypr/bindings.lua`, then run `hyprctl reload`:
+That's it: the top-left hot corner and a four-finger swipe up work right away, and so does a four-finger swipe down for App windows once you choose it over Omarchy's own (fullscreen). Choose an action for each corner and gesture under **Settings → Corners & gestures**, or see [Hot corners](#hot-corners) and [Trackpad gestures](#trackpad-gestures). Optionally, bind keys in `~/.config/hypr/bindings.lua`, then run `hyprctl reload`:
 
 ```lua
 o.bind("SUPER + E", "Exposé", hl.dsp.event("expose.window-overview:toggle"))
@@ -52,18 +52,9 @@ o.bind("SUPER + CTRL + G", "Exposé: Files windows", "omarchy-shell expose toggl
 Any unused chord works. Avoid modifier-only bindings such as standalone Super; Hyprland cannot reliably distinguish them from the start of normal Super shortcuts.
 
 
-To keep workspace swipes from changing the desktop behind Exposé, load its gesture helper once from `~/.config/hypr/input.lua`, then run `hyprctl reload`:
+A swipe between workspaces still switches the workspace behind an open Exposé. To have it rest while Exposé is open, see [Workspace swipes](#workspace-swipes). Other gestures, media keys, and compositor shortcuts keep working while Exposé is open.
 
-```lua
-local expose_gesture = loadfile(os.getenv("HOME") .. "/.config/omarchy/plugins/expose.window-overview/workspace-gesture.lua")
-if expose_gesture then expose_gesture()() end
-```
-
-On Omarchy 4.6 and later, this pauses Omarchy's three-finger workspace swipe while Exposé is open. For Hyprland's workspace swipe, which follows your fingers, pass a finger count and speed, as in `expose_gesture()({ fingers = 4, scale = 0.5 })`. It takes the place of Omarchy's gesture on those fingers and is paused the same way. Where Omarchy has no gestures of its own (before 4.6, or with `omarchy_default_gestures = false`), the helper sets up Hyprland's swipe, on three fingers unless you say otherwise.
-
-The helper sets up these gestures itself. If `input.lua` already loads it, keep that one call or change its options rather than adding a second, and take out any workspace gesture, or `unset` of an Omarchy gesture on those fingers, that you added yourself: Hyprland reports a gesture set or removed twice as a config error.
-
-Only workspace swipes are paused while Exposé is open; other gestures, media keys, and compositor shortcuts keep working.
+Earlier versions set this up from a line in `~/.config/hypr/input.lua` that loads `workspace-gesture.lua`. That line still loads but no longer sets anything up, and can be deleted. The first time Exposé sees it, it turns on **Pause Omarchy's workspace swipe** for you, which is what the plain line did. Fingers and a speed that line asked for are not carried over: choose **Workspaces** in the grid instead, since on four fingers it takes the place of a gesture of Omarchy's.
 
 ### Update
 
@@ -73,7 +64,7 @@ omarchy plugin update expose.window-overview --yes
 
 ### Remove
 
-Delete the Exposé lines from `~/.config/hypr/bindings.lua` and `~/.config/hypr/input.lua`, then:
+Delete the Exposé lines from `~/.config/hypr/bindings.lua`, and from `~/.config/hypr/input.lua` if an earlier version had you add one, then:
 
 ```sh
 omarchy plugin remove expose.window-overview --yes
@@ -139,7 +130,40 @@ Settings saved by older versions keep working: the one corner chosen there opens
 
 Under **Settings → Corners & gestures**, a grid gives swipe up, swipe down, pinch, and spread on three and on four fingers an action each, from the same list as the corners. Four-finger swipe up opens All windows and four-finger swipe down App windows; the rest are off. A gesture starts its action as soon as Hyprland recognizes it, without waiting for your fingers to lift, and works like a corner: the same gesture closes Exposé again. A gesture set to All windows or App windows follows your fingers, as Mission Control does: the windows move as far as you swipe or pinch, and lifting your fingers finishes the animation the way they were going, or goes back if you swiped less than halfway without a flick. With Omarchy's animations off, it opens and closes at once. Turn this off under **Motion → Gestures follow fingers** to have a gesture play the whole animation as soon as it is recognized.
 
-Exposé registers its gestures with Hyprland itself, and again after every `hyprctl reload`, so `input.lua` needs nothing for them. A gesture your Hyprland config or Omarchy already uses comes first and shows as **In use** in the grid. Omarchy's own gestures take every three-finger swipe and four-finger swipes left, right, and down, so with them on, four-finger swipe down stays Omarchy's fullscreen. Swipes left and right stay with workspaces.
+Exposé registers its gestures with Hyprland itself, and again after every `hyprctl reload`, so `input.lua` needs nothing for them.
+
+### Omarchy's default gestures
+
+Omarchy has gestures of its own, and the grid shows them, starred, where Omarchy puts them:
+
+| | Three fingers | Four fingers |
+| --- | --- | --- |
+| Swipe up | Agent console* | All windows |
+| Swipe down | Omarchy menu* | Fullscreen* |
+| Swipe left / right | Switch workspace* | Move window* |
+| Pinch | Off | Off |
+| Spread | Off | Off |
+
+The star marks Omarchy's default place only. Each of them is also an action, without the star, that you can choose on any other gesture: Agent console, Omarchy menu, and Fullscreen on any swipe up, swipe down, pinch, or spread, and Switch workspace and Move window on either swipe left / right. A starred gesture moved elsewhere keeps working as Omarchy defines it, and its own place gets whatever you choose there, Off included. Nothing changes until you choose: App windows is Exposé's default for four-finger swipe down only where Omarchy has no gesture of its own there.
+
+A gesture your own Hyprland config sets shows as **In use** and stays yours. A gesture can only be replaced by its fingers and direction, though, so if your config put one of its own exactly where Omarchy's was, choosing something else in that cell replaces yours. A `hyprctl reload` or the next login restores exactly what your config sets.
+
+### Workspace swipes
+
+**Swipe left / right** has one action, **Workspaces**: Hyprland's swipe between workspaces, which follows your fingers and rests while Exposé is open. On three fingers it takes the place of Omarchy's swipe, which switches workspaces too. On four it takes the place of Omarchy's swipe that moves a window to the next workspace. **Workspace swipe speed** sets how fast workspaces follow your fingers; lower takes a longer swipe.
+
+Hyprland's swipe goes the other way from Omarchy's by default, with fingers moving left bringing in the next workspace as on a Mac, and it skips empty workspaces between the ones in use, though it can open a new one past the last. To swipe as Omarchy does, add `hl.config({ gestures = { workspace_swipe_invert = false, workspace_swipe_use_r = true } })` to `~/.config/hypr/input.lua`.
+
+To keep Omarchy's own swipe between workspaces instead, turn on **Pause Omarchy's workspace swipe**: wherever you put Switch workspace, it then does what Omarchy defines, except while Exposé is open.
+
+### Three-finger drag
+
+Three-finger drag (`drag_3fg = 1` under `touchpad` in `input.lua`) shares three fingers between dragging and swiping. With libinput 1.31 or later, fingers that move off quickly, about 5 mm within 80 ms, swipe, and anything slower drags; older libinput reports no three-finger swipes at all. A drag whose fingers are already moving as they land can still set off a three-finger gesture: libinput reports the start of a swipe before it cancels it, and Hyprland runs Omarchy's workspace and menu gestures on a cancelled swipe too.
+
+- With **Pause Omarchy's workspace swipe** on, that swipe ignores a cancelled swipe, so such a drag no longer switches workspace. Omarchy's menu on a drag downward is not Exposé's to change.
+- Omarchy suggests turning its default gestures off with three-finger drag (`omarchy_default_gestures = false` in `hyprland.lua`). The grid then has no starred gestures, and four-finger swipe down opens App windows.
+- Exposé's own gestures on the fingers you drag with start the same way: one that follows your fingers goes straight back, and any other runs its action, so leave those off.
+- Four-finger drag (`drag_3fg = 2`) does all of this to four fingers, Exposé's swipe up among them.
 
 ## Settings
 
@@ -161,6 +185,8 @@ Open **Settings** from the footer while the overview is open. It is fully keyboa
 - Bottom text visibility. Hiding it requires confirmation and removes the Settings link
 - Hot corners on/off, an action for each corner from a list (All windows, App windows, Desktop, Notifications, Apps, Screensaver, Lock screen, Command, or Off; top left opens all windows by default), a command for each Command corner, All displays (off by default), Ignore fullscreen windows (off by default), and activation delay (0–1000 ms of pointer dwell before it fires; 0 is instant)
 - Trackpad gestures: an action from the same list for swipe up, swipe down, pinch, and spread on three and four fingers (four-finger swipe up opens all windows and swipe down the app's windows by default), and a command for each Command gesture
+- Swipe left / right on three and four fingers: Workspaces, a swipe between workspaces that rests while Exposé is open, with its speed (25–200 % of Hyprland's). Omarchy's default gestures show with a star in the grid, and each can be chosen on any other gesture
+- Pause Omarchy's workspace swipe (off by default): Omarchy's own three-finger swipe rests while Exposé is open
 - Move cursor to the activated window on/off
 - Gestures follow fingers on (default) or off: a gesture that opens or closes the overview moves the windows with your fingers, or plays the whole animation at once
 - Minimize unselected floats (off by default). When you select a tiled window, the floating windows on its workspace are minimized to the dock. Pinned windows and other windows of the selected app stay. It does nothing while the dock is off, since only the dock brings minimized windows back
@@ -206,8 +232,12 @@ omarchy-shell expose hotCornerPosition top-left  # older form: that corner opens
 omarchy-shell expose hotCornerAllDisplays off    # off: outermost display (default) | on: every display
 omarchy-shell expose hotCornerIgnoreFullscreen off  # on: corners rest over fullscreen windows
 omarchy-shell expose gesture 4-pinch apps       # 3- or 4- with up, down, pinch, spread; actions as for corners
+omarchy-shell expose gesture 4-side workspaces   # the swipe left and right: workspaces | omarchy-switch-workspace | omarchy-move-window | off
+omarchy-shell expose gesture 4-up omarchy-console  # Omarchy's gestures anywhere: omarchy-console | omarchy-menu | omarchy-fullscreen
 omarchy-shell expose gestureCommand 3-up "omarchy-launch-browser"  # the command a Command gesture runs; "" clears it
-omarchy-shell expose gestures                    # JSON: every gesture's action, and whether it is on, free, taken, or failed
+omarchy-shell expose gestures                    # JSON: every gesture's action, whether it is on, free, taken, or failed, and Omarchy's default there
+omarchy-shell expose workspaceSwipeSpeed 50      # 25-200 % of Hyprland's swipe speed
+omarchy-shell expose pauseWorkspaceSwipes on     # on | off: Omarchy's three-finger swipe rests while Exposé is open
 omarchy-shell expose hotCornerDelay 0            # 0-1000 ms of dwell before it fires
 omarchy-shell expose moveCursorToWindow on       # on | off
 omarchy-shell expose gestureFollowsFingers on    # on | off

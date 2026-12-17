@@ -36,11 +36,29 @@ Item {
             return copy;
         });
     }
+    // A gesture's actions: Exposé's, and Omarchy's default gestures that
+    // Omarchy defines, the one whose default place this is marked with a star.
+    function gestureOptions(slot) {
+        var side = slot.slice(2) === "side";
+        // Corner actions keep the corners' translations.
+        var options = side ? translatedOptions("sideAction", SettingsSchema.sideActionOptions())
+            : SettingsSchema.gestureActionOptions().map(function (option) {
+                return (Gestures.isOmarchyAction(option.value) ? translatedOptions("gestureAction", [option])
+                    : translatedOptions("cornerAction", [option]))[0];
+            });
+        var defined = settingsView.controller.omarchyGestures;
+        return options.filter(function (option) {
+            return !Gestures.isOmarchyAction(option.value) || Gestures.omarchyDefines(Gestures.omarchyHomes[option.value], defined);
+        }).map(function (option) {
+            return Gestures.omarchyHomes[option.value] === slot ? Object.assign({}, option, { label: option.label + "*" }) : option;
+        });
+    }
     // Gesture names by Gestures.js kind, and each slot's whole title, since
     // word order differs between languages.
     readonly property var gestureKindLabels: ({
         up: tr("settings.gestures.swipeUp"),
         down: tr("settings.gestures.swipeDown"),
+        side: tr("settings.gestures.swipeSide"),
         pinch: tr("settings.gestures.pinch"),
         spread: tr("settings.gestures.spread")
     })
@@ -49,6 +67,8 @@ Item {
         "4-up": tr("settings.gestures.fourFingerSwipeUp"),
         "3-down": tr("settings.gestures.threeFingerSwipeDown"),
         "4-down": tr("settings.gestures.fourFingerSwipeDown"),
+        "3-side": tr("settings.gestures.threeFingerSwipeSide"),
+        "4-side": tr("settings.gestures.fourFingerSwipeSide"),
         "3-pinch": tr("settings.gestures.threeFingerPinch"),
         "4-pinch": tr("settings.gestures.fourFingerPinch"),
         "3-spread": tr("settings.gestures.threeFingerSpread"),
@@ -786,12 +806,13 @@ Item {
         }
     }
 
-    // One gesture on one finger count: its action, or "In use" when Hyprland
-    // gave the gesture to another one first.
+    // One gesture on one finger count: its action, or "In use" when a gesture
+    // of the user's own comes first. See Gestures.cell.
     component GestureCell: Item {
         id: gestureCell
         property string slot: ""
-        readonly property bool taken: settingsView.controller.gestureStates[gestureCell.slot] === "taken"
+        readonly property var shown: gestureCell.slot ? settingsView.controller.gestureCell(gestureCell.slot) : ({ value: "off", inUse: false })
+        readonly property bool taken: gestureCell.shown.inUse
         readonly property alias dropdown: cellDropdown
         Layout.fillWidth: true
         Layout.preferredWidth: Style.space(150)
@@ -801,8 +822,8 @@ Item {
             id: cellDropdown
             anchors.fill: parent
             visible: !gestureCell.taken
-            value: settingsView.controller.gestureActions[gestureCell.slot] || "off"
-            options: settingsView.translatedOptions("cornerAction", SettingsSchema.cornerActionOptions())
+            value: gestureCell.shown.value
+            options: settingsView.gestureOptions(gestureCell.slot)
             onChosen: function (value) { settingsView.controller.setSetting(Gestures.keyFor(gestureCell.slot), value); }
         }
 
@@ -867,8 +888,8 @@ Item {
         property string slot: ""
         readonly property alias field: gestureCommandField
         label: settingsView.gestureTitles[commandRow.slot] || ""
-        visible: settingsView.controller.gestureActions[commandRow.slot] === "command"
-            && settingsView.controller.gestureStates[commandRow.slot] !== "taken"
+        visible: commandRow.slot !== "" && settingsView.controller.gestureCell(commandRow.slot).value === "command"
+            && !settingsView.controller.gestureCell(commandRow.slot).inUse
 
         SettingCommandField {
             id: gestureCommandField
@@ -1213,7 +1234,7 @@ Item {
             [livePreviewsToggle, selectionStyleChoices, previewPlacementChoices, movePointerToggle, minimizeFloatingToggle, closeButtonToggle, closeButtonSideChoices, reorderWindowsToggle],
             [windowFooterChoices, workspaceLabelStyleChoices],
             [initialWorkspaceScopeChoices, displayModeChoicesControl, specialWorkspacesToggle, workspaceStripToggle, workspaceDragToggle, workspaceStripIconsToggle],
-            [hotCornerToggle, hotCornerTopLeftAction, hotCornerTopLeftCommand, hotCornerTopRightAction, hotCornerTopRightCommand, hotCornerBottomLeftAction, hotCornerBottomLeftCommand, hotCornerBottomRightAction, hotCornerBottomRightCommand, hotCornerAllDisplaysToggle, hotCornerIgnoreFullscreenToggle, hotCornerDelaySlider].concat(settingsView.gestureFocusItems()),
+            [hotCornerToggle, hotCornerTopLeftAction, hotCornerTopLeftCommand, hotCornerTopRightAction, hotCornerTopRightCommand, hotCornerBottomLeftAction, hotCornerBottomLeftCommand, hotCornerBottomRightAction, hotCornerBottomRightCommand, hotCornerAllDisplaysToggle, hotCornerIgnoreFullscreenToggle, hotCornerDelaySlider].concat(settingsView.gestureFocusItems(), [pauseWorkspaceSwipesToggle, workspaceSwipeSpeedSlider]),
             [motionAnimateButton, animationStyleChoices, animationSameSpeedToggle, slideDirectionChoices, slideDirectionInChoices, slideDirectionOutChoices, animationSpeedSlider, animationInSlider, animationOutSlider, gestureFollowsFingersToggle]
         ];
         return settingsView.availableFocusItems([categoryButton].concat(controls[settingsView.controller.settingsCategoryIndex] || [],
@@ -1984,6 +2005,52 @@ Item {
                                 delegate: GestureCommandRow {
                                     required property string modelData
                                     slot: modelData
+                                }
+                            }
+                        }
+
+                        Text {
+                            objectName: "omarchyGestureNote"
+                            Layout.fillWidth: true
+                            visible: settingsView.controller.omarchyGestures.length > 0
+                            text: settingsView.tr("settings.gestures.omarchyNote")
+                            textFormat: Text.PlainText
+                            color: Commons.Color.menu.text
+                            opacity: 0.65
+                            font.family: Style.font.menuFamily
+                            font.pixelSize: Style.font.caption
+                            wrapMode: Text.WordWrap
+                        }
+
+                        SettingRow {
+                            label: settingsView.tr("settings.pauseWorkspaceSwipes")
+                            description: settingsView.tr("settings.pauseWorkspaceSwipes.description")
+
+                            Item { Layout.fillWidth: true }
+
+                            SettingToggle {
+                                id: pauseWorkspaceSwipesToggle
+                                checked: settingsView.controller.pauseWorkspaceSwipes
+                                onToggled: function (checked) { settingsView.controller.setSetting("pauseWorkspaceSwipes", checked); }
+                            }
+                        }
+
+                        SettingRow {
+                            label: settingsView.tr("settings.workspaceSwipeSpeed")
+                            description: settingsView.tr("settings.workspaceSwipeSpeed.description")
+                            enabled: settingsView.controller.workspaceSwipeChosen
+
+                            SettingSlider {
+                                id: workspaceSwipeSpeedSlider
+                                Layout.fillWidth: true
+                                from: SettingsSchema.spec("workspaceSwipeSpeed").min
+                                to: SettingsSchema.spec("workspaceSwipeSpeed").max
+                                stepSize: 25
+                                value: settingsView.controller.effectiveWorkspaceSwipeSpeed
+                                suffix: " %"
+                                onEdited: function (value) { settingsView.controller.workspaceSwipeSpeedPreview = value; }
+                                onCommitted: function (value) {
+                                    settingsView.controller.workspaceSwipeSpeedPreview = settingsView.controller.setSetting("workspaceSwipeSpeed", value);
                                 }
                             }
                         }

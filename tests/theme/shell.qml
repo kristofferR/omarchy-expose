@@ -3,6 +3,7 @@ import QtQuick.Layouts
 import Quickshell
 import qs.Commons
 import qs.Commons as Commons
+import "Gestures.js" as Gestures
 ShellRoot {
     id: test
     property int phase: 0
@@ -33,14 +34,27 @@ ShellRoot {
         property bool hotCornerAllDisplays: false
         property bool hotCornerIgnoreFullscreen: false
         // Three-finger swipe up is taken, and four-finger pinch runs a command.
-        property var gestureActions: ({"3-up": "off", "4-up": "all-windows", "3-down": "off", "4-down": "app-windows", "3-pinch": "off", "4-pinch": "command", "3-spread": "off", "4-spread": "desktop"})
+        // Omarchy's gestures are loaded: its console, menu and three-finger
+        // swipe run at home, four fingers down and to the sides are Exposé's
+        // in their place, the menu is on three-finger spread too, and a
+        // gesture of the user's own is on three-finger pinch.
+        property var gestureActions: ({"3-up": "omarchy-console", "4-up": "all-windows", "3-down": "omarchy-menu", "4-down": "app-windows", "3-side": "omarchy-switch-workspace", "4-side": "workspaces", "3-pinch": "off", "4-pinch": "command", "3-spread": "omarchy-menu", "4-spread": "desktop"})
         property var gestureCommands: ({"4-pinch": "omarchy-launch-browser"})
-        property var gestureStates: ({"3-up": "taken", "4-up": "on", "3-down": "free", "4-down": "on", "3-pinch": "free", "4-pinch": "on", "3-spread": "free", "4-spread": "on"})
+        property var gestureStates: ({"3-up": "taken", "4-up": "on", "3-down": "taken", "4-down": "on", "3-side": "taken", "4-side": "on", "3-pinch": "taken", "4-pinch": "on", "3-spread": "on", "4-spread": "on"})
+        property var omarchyGestures: ["3-down", "3-left", "3-right", "3-up", "4-down", "4-left", "4-right"]
+        function gestureCell(slot) {
+            return Gestures.cell(slot, gestureActions[slot] || "off", gestureStates[slot] || "");
+        }
         property var hotCornerActions: ({"top-left": "all-windows", "top-right": "command", "bottom-left": "app-windows", "bottom-right": "desktop"})
         property var hotCornerCommands: ({"top-left": "", "top-right": "omarchy-launch-browser", "bottom-left": "", "bottom-right": ""})
         property int hotCornerDelayPreview: -1
         property int hotCornerDelay: 0
         readonly property int effectiveHotCornerDelay: hotCornerDelayPreview >= 0 ? hotCornerDelayPreview : hotCornerDelay
+        property bool pauseWorkspaceSwipes: true
+        property bool workspaceSwipeChosen: true
+        property int workspaceSwipeSpeedPreview: -1
+        property int workspaceSwipeSpeed: 50
+        readonly property int effectiveWorkspaceSwipeSpeed: workspaceSwipeSpeedPreview >= 0 ? workspaceSwipeSpeedPreview : workspaceSwipeSpeed
         property bool moveCursorToWindow: true
         property bool gestureFollowsFingers: true
         property bool minimizeFloatingOnTiledActivation: false
@@ -222,12 +236,13 @@ ShellRoot {
         var items = settings.settingsFocusItems();
         // Page 3 skips the drag toggle, which is disabled while the strip is off.
         // Page 4: category, enable, four corner actions, top right's command,
-        // all displays, ignore fullscreen, delay, then seven gesture actions
-        // (three-finger swipe up is in use) and four-finger pinch's command.
+        // all displays, ignore fullscreen, delay, then nine gesture actions
+        // (three-finger pinch is in use), four-finger pinch's command, the
+        // pause of Omarchy's workspace swipe, and the swipe speed.
         // Page 5 ends with the gestures-follow-fingers toggle.
         // The wide layout ends every page with the sidebar's three links.
         var links = index < 6 ? 3 : 0;
-        var expectedCounts = [5, 8, 3, 5, 18, 9];
+        var expectedCounts = [5, 8, 3, 5, 22, 9];
         require(items.length === expectedCounts[index % 6] + links, "focusable controls on page " + index);
         settings.focusSettingsCategory();
         require(items[0].activeFocus, "category focus on page " + index);
@@ -259,8 +274,12 @@ ShellRoot {
         require(items[items.length - 1].activeFocus, "Backtab wraps to the last control on page " + index);
         if (index % 6 === 4) {
             controller.hotCornerEnabled = false;
-            require(settings.settingsFocusItems().length === 10 + links, "disabled hot corner controls are skipped, gestures stay");
+            require(settings.settingsFocusItems().length === 14 + links, "disabled hot corner controls are skipped, gestures stay");
             controller.hotCornerEnabled = true;
+            // The speed belongs to the swipe between workspaces.
+            controller.workspaceSwipeChosen = false;
+            require(settings.settingsFocusItems().length === 21 + links, "the swipe speed is skipped without a swipe to set");
+            controller.workspaceSwipeChosen = true;
         }
         if (index % 6 === 5) {
             controller.separateTiming = false;
