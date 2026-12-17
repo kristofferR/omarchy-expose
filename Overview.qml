@@ -439,6 +439,14 @@ Item {
     // survives the list being rebuilt by filtering, scope, or windows closing.
     property var selectedToplevel: null
     property var hoveredToplevel: null
+    // The window whose card is under the pointer, and the one whose card the
+    // pointer last moved over. Only that one hovers, so a card that slides
+    // under a still pointer does not take the selection.
+    property var pointerToplevel: null
+    property var pointedToplevel: null
+    // The last pointer report this session, and the surface it came from.
+    property var pointerSurface: null
+    property point pointerPosition
     property var previewToplevel: null
     property var previewExitToplevel: null
     // The window the overview was opened from. Hyprland's active window stops
@@ -791,7 +799,7 @@ Item {
 
     onSpecialWorkspacesChanged: root.handleToplevelCollectionChanged()
     onMultiMonitorModeChanged: {
-        root.hoveredToplevel = null;
+        root.restPointer();
         root.clearPreview();
         root.modelRevision++;
         root.selectedToplevel = root.originToplevel;
@@ -868,7 +876,9 @@ Item {
         root.refreshHyprlandState();
         root.resetSessionToplevels();
         root.selectedToplevel = root.originToplevel;
-        root.hoveredToplevel = null;
+        root.restPointer();
+        // The pointer may have moved anywhere since the last session.
+        root.pointerSurface = null;
         root.clearPreview();
         root.backgroundBlurPrimed = false;
         root.backgroundBlurFailed = false;
@@ -929,7 +939,7 @@ Item {
         sessionOrderSettle.stop();
         root.closeSettings();
         root.animationReplay = replay || null;
-        root.hoveredToplevel = null;
+        root.restPointer();
         root.clearPreview();
         // Letting go of the keyboard gives it back to the window that had it.
         // One on a hidden special workspace brings that workspace back, so a
@@ -1144,7 +1154,7 @@ Item {
         root.animationReplay = null;
         root.appKeys = root.appKeysFor(mode, appIds);
         root.filterText = "";
-        root.hoveredToplevel = null;
+        root.restPointer();
         root.clearPreview();
         root.modelRevision++;
         root.selectedToplevel = root.originToplevel;
@@ -1816,9 +1826,44 @@ Item {
         return root.handleSettingsNavigation(event);
     }
 
+    // Wherever the grid is laid out anew: no card is pointed at until the
+    // pointer moves again.
+    function restPointer() {
+        root.hoveredToplevel = null;
+        root.pointedToplevel = null;
+    }
+
+    // From each card, as the pointer comes onto it or leaves it, whichever of
+    // the two moved. A card the pointer has left is no longer pointed at, so
+    // sliding back under it does not count.
+    function notePointerOver(top, over) {
+        if (over) {
+            root.pointerToplevel = top;
+            return;
+        }
+        if (root.pointerToplevel === top)
+            root.pointerToplevel = null;
+        if (root.pointedToplevel === top)
+            root.pointedToplevel = null;
+    }
+
+    // Every hover event on an overview surface. Cards moving under a still
+    // pointer bring them too, from where it rests, so only one from anywhere
+    // else means the pointer moved.
+    function notePointer(surface, position) {
+        var moved = root.pointerSurface !== null && (surface !== root.pointerSurface
+            || position.x !== root.pointerPosition.x || position.y !== root.pointerPosition.y);
+        root.pointerSurface = surface;
+        root.pointerPosition = position;
+        // Only once Qt has delivered the move to the cards as well: the
+        // surface hears of it first, while a card just left still has it.
+        if (moved)
+            Qt.callLater(function () { root.pointedToplevel = root.pointerToplevel; });
+    }
+
     function setFilter(value) {
         root.filterText = value;
-        root.hoveredToplevel = null;
+        root.restPointer();
         root.clearPreview();
         root.modelRevision++;
         root.selectedToplevel = root.filteredToplevels[0] || null;
@@ -1831,7 +1876,7 @@ Item {
         if (next === root.workspaceScope)
             return;
         root.workspaceScope = next;
-        root.hoveredToplevel = null;
+        root.restPointer();
         root.clearPreview();
         root.modelRevision++;
         root.selectedToplevel = root.originToplevel;
@@ -1852,7 +1897,7 @@ Item {
             return;
         if (!root.overviewScreenPinned && (!root.surfaceMounted || root.openingPending))
             root.overviewScreenName = root.focusedMonitorName || root.keyboardScreenName;
-        root.hoveredToplevel = null;
+        root.restPointer();
         root.clearPreview();
         root.modelRevision++;
     }
@@ -3794,6 +3839,7 @@ Item {
                     if (hovered && overviewWindow.inputGrabActive)
                         root.scheduleHotCornerRearm();
                 }
+                onPointChanged: root.notePointer(overviewWindow, point.scenePosition)
             }
 
             Repeater {

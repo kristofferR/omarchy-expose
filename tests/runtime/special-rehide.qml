@@ -26,7 +26,8 @@ Item {
     property string initialWorkspaceScope: "all"
     property var allToplevels: []
     property var originToplevel: null
-    property var hoveredToplevel: null
+    function restPointer() {}
+    property var pointerSurface: null
     property var draggedToplevel: null
     property var reorderTarget: null
     property var pendingActivation: null

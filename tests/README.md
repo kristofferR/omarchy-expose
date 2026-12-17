@@ -54,6 +54,14 @@ feeds it simulated Hyprland events. It checks that the workspace is hidden again
 only when focus returns to the window that had it, on its own display and in
 time, and not after a reopening or a choice. It runs as part of `./validate`.
 
+`./tests/check-pointer-runtime` extracts `restPointer()`, `notePointerOver()`
+and `notePointer()` and slides a card under a still pointer with Qt's own hover
+delivery. It checks that a card hovers only once the pointer moves over it, not
+when it slides under a pointer that last moved elsewhere or slides back after
+leaving, that leaving the card the pointer rested on does not hover it, that
+the first move after resting again counts, and that a report from another
+display counts as a move. It runs as part of `./validate`.
+
 `./tests/check-gesture-runtime` does the same for the gestures that follow the
 fingers: it extracts the functions, animation, and timers that open and close the
 overview from `Overview.qml` and stubs only what surrounds them. It lifts the

@@ -69,6 +69,8 @@ ShellRoot {
         property var selection: null
         property var selectedToplevel: null
         property var hoveredToplevel: null
+        property var pointedToplevel: null
+        function notePointerOver(top, over) {}
         property var originToplevel: null
         property var closingDeadToplevels: []
         property bool opened: false
