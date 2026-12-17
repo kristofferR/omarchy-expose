@@ -196,6 +196,8 @@
   "showDesktop.stuck.title": "Some windows stayed minimized",
   "updateNotice.body": "The new workspace strip sits above your windows. Click to turn it off in Exposé settings.",
   "updateNotice.title": "Exposé now shows your workspaces",
+  "welcomeNotice.body": "Its settings are at the bottom of the Exposé window, next to the keyboard hints. Click to open them now.",
+  "welcomeNotice.title": "Exposé is ready",
   "window.appFallback": "App",
   "window.appOnWorkspace": "%1  ·  Workspace %2",
   "window.application": "Application",

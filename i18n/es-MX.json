@@ -196,6 +196,8 @@
   "showDesktop.stuck.title": "Algunas ventanas siguen minimizadas",
   "updateNotice.body": "La nueva franja de espacios de trabajo está encima de tus ventanas. Haz clic para desactivarla en los ajustes de Exposé.",
   "updateNotice.title": "Exposé ahora muestra tus espacios de trabajo",
+  "welcomeNotice.body": "Sus ajustes están en la parte inferior de la ventana de Exposé, junto a los atajos de teclado. Haz clic para abrirlos ahora.",
+  "welcomeNotice.title": "Exposé está listo",
   "window.appFallback": "App",
   "window.appOnWorkspace": "%1  ·  Espacio de trabajo %2",
   "window.application": "Aplicación",

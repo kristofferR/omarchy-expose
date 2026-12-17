@@ -2,11 +2,12 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 
-// Tells someone who updated to 6.0 that the workspace strip, now on by
-// default, is new and can be turned off. Shown once, and never after a clean
-// install: an update fast-forwards the plugin's git checkout, which leaves
-// ORIG_HEAD behind, while a fresh clone has none. Stored settings also mark an
-// earlier install.
+// One notice on the first launch with this component. After a fresh install it
+// points to the Settings link at the bottom of the overview. After an update
+// from before 6.0 it says the workspace strip, now on by default, is new and
+// can be turned off. An update fast-forwards the plugin's git checkout, which
+// leaves ORIG_HEAD behind, while a fresh clone has none. Stored settings also
+// mark an earlier install.
 Item {
     id: root
 
@@ -41,11 +42,15 @@ Item {
         root.done = true;
         if (root.marked)
             return;
-        if (root.updated || root.hasStoredSettings(root.entry))
-            Quickshell.execDetached(["omarchy-notification-send", "--app-name", "Exposé",
-                root.tr("updateNotice.title", "Exposé now shows your workspaces"),
-                root.tr("updateNotice.body", "The new workspace strip sits above your windows. Click to turn it off in Exposé settings."),
-                "--exec", "omarchy-shell", "expose", "settings", "open"]);
+        var upgrade = root.updated || root.hasStoredSettings(root.entry);
+        Quickshell.execDetached(["omarchy-notification-send", "--app-name", "Exposé",
+            upgrade
+                ? root.tr("updateNotice.title", "Exposé now shows your workspaces")
+                : root.tr("welcomeNotice.title", "Exposé is ready"),
+            upgrade
+                ? root.tr("updateNotice.body", "The new workspace strip sits above your windows. Click to turn it off in Exposé settings.")
+                : root.tr("welcomeNotice.body", "Its settings are at the bottom of the Exposé window, next to the keyboard hints. Click to open them now."),
+            "--exec", "omarchy-shell", "expose", "settings", "open"]);
         Quickshell.execDetached(["sh", "-c", "mkdir -p \"$(dirname \"$1\")\" && : > \"$1\"", "sh", root.markerPath]);
     }
 
