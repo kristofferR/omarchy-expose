@@ -27,51 +27,65 @@ function identityFor(toplevel) {
     };
 }
 
-function visibleEntries(entries) {
-    var result = [];
-    for (var index = 0; index < entries.length; index++)
-        if (entries[index] && !entries[index].noDisplay)
-            result.push(entries[index]);
-    return result;
+function buildIndex(entries) {
+    var byId = Object.create(null);
+    var byStartupClass = Object.create(null);
+    var byName = Object.create(null);
+    var list = entries || [];
+
+    for (var index = 0; index < list.length; index++) {
+        var entry = list[index];
+        if (!entry || entry.noDisplay)
+            continue;
+        var idKey = normalize(entry.id);
+        if (!(idKey in byId))
+            byId[idKey] = entry;
+        var startupKey = normalize(entry.startupClass);
+        if (!(startupKey in byStartupClass))
+            byStartupClass[startupKey] = entry;
+        var nameKey = normalize(entry.name);
+        if (!(nameKey in byName))
+            byName[nameKey] = entry;
+        else if (byName[nameKey] && String(byName[nameKey].icon || "") !== String(entry.icon || ""))
+            byName[nameKey] = null;
+    }
+
+    return {
+        byId: byId,
+        byStartupClass: byStartupClass,
+        byName: byName
+    };
 }
 
-function uniqueIconEntry(matches) {
-    if (matches.length === 0)
+function findInIndex(index, candidates) {
+    if (!index || !candidates || !candidates.length)
         return null;
-    var icon = String(matches[0].icon || "");
-    for (var index = 1; index < matches.length; index++)
-        if (String(matches[index].icon || "") !== icon)
-            return null;
-    return matches[0];
-}
 
-function findEntry(entries, candidates) {
-    var visible = visibleEntries(entries || []);
+    var normalized = [];
+    for (var i = 0; i < candidates.length; i++)
+        normalized.push(normalize(candidates[i]));
 
-    for (var candidateIndex = 0; candidateIndex < candidates.length; candidateIndex++) {
-        var candidate = normalize(candidates[candidateIndex]);
-        for (var entryIndex = 0; entryIndex < visible.length; entryIndex++)
-            if (normalize(visible[entryIndex].id) === candidate)
-                return visible[entryIndex];
+    for (var idIndex = 0; idIndex < normalized.length; idIndex++) {
+        var idKey = normalized[idIndex];
+        if (idKey in index.byId)
+            return index.byId[idKey];
     }
 
-    for (var startupIndex = 0; startupIndex < candidates.length; startupIndex++) {
-        var startupCandidate = normalize(candidates[startupIndex]);
-        for (var startupEntryIndex = 0; startupEntryIndex < visible.length; startupEntryIndex++)
-            if (normalize(visible[startupEntryIndex].startupClass) === startupCandidate)
-                return visible[startupEntryIndex];
+    for (var startupIndex = 0; startupIndex < normalized.length; startupIndex++) {
+        var startupKey = normalized[startupIndex];
+        if (startupKey in index.byStartupClass)
+            return index.byStartupClass[startupKey];
     }
 
-    for (var nameIndex = 0; nameIndex < candidates.length; nameIndex++) {
-        var nameCandidate = normalize(candidates[nameIndex]);
-        var matches = [];
-        for (var nameEntryIndex = 0; nameEntryIndex < visible.length; nameEntryIndex++)
-            if (normalize(visible[nameEntryIndex].name) === nameCandidate)
-                matches.push(visible[nameEntryIndex]);
-        var unique = uniqueIconEntry(matches);
-        if (unique)
-            return unique;
+    for (var nameIndex = 0; nameIndex < normalized.length; nameIndex++) {
+        var nameKey = normalized[nameIndex];
+        if (nameKey in index.byName && index.byName[nameKey])
+            return index.byName[nameKey];
     }
 
     return null;
+}
+
+function findEntry(entries, candidates) {
+    return findInIndex(buildIndex(entries), candidates);
 }

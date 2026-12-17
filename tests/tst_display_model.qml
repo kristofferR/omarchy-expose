@@ -67,4 +67,59 @@ TestCase {
         compare(GridLayout.neighbourIndex(rects, 2, -1, 0), 1);
         compare(GridLayout.neighbourIndex(rects, 3, 1, 0), -1);
     }
+
+    function test_frameTrackerIgnoresStaleParkedSwaps() {
+        var tracker = DisplayModel.createFrameTracker();
+        var token = DisplayModel.setFrameConfigured(tracker, true);
+        verify(token > 0);
+
+        // Even if hop 1 runs inside an earlier batched Qt.callLater event ahead
+        // of queued parked sync/swap events, both parked signals are drained
+        // before hop 2 advances to waitSync.
+        compare(DisplayModel.advanceFrameDrain(tracker, token), 2);
+        DisplayModel.recordFrameSynchronized(tracker);
+        verify(!DisplayModel.recordFrameSwapped(tracker));
+
+        // Hop 2 runs after pre-configure events are drained; an in-flight parked
+        // swap without a post-drain sync is still ignored.
+        compare(DisplayModel.advanceFrameDrain(tracker, token), 3);
+        verify(!DisplayModel.recordFrameSwapped(tracker));
+
+        // The first valid fullscreen sync + swap satisfies the gate at once.
+        DisplayModel.recordFrameSynchronized(tracker);
+        verify(DisplayModel.recordFrameSwapped(tracker));
+
+        // An aborted frame before sync leaves no stale state; the next valid
+        // fullscreen sync + swap is accepted immediately.
+        compare(DisplayModel.setFrameConfigured(tracker, false), 0);
+        var retryToken = DisplayModel.setFrameConfigured(tracker, true);
+        compare(DisplayModel.advanceFrameDrain(tracker, retryToken), 2);
+        compare(DisplayModel.advanceFrameDrain(tracker, retryToken), 3);
+        DisplayModel.recordFrameSynchronized(tracker);
+        verify(DisplayModel.recordFrameSwapped(tracker));
+
+        // Rapid close + reopen invalidates earlier drain tokens.
+        compare(DisplayModel.setFrameConfigured(tracker, false), 0);
+        var staleToken = DisplayModel.setFrameConfigured(tracker, true);
+        compare(DisplayModel.setFrameConfigured(tracker, false), 0);
+        var freshToken = DisplayModel.setFrameConfigured(tracker, true);
+        compare(DisplayModel.advanceFrameDrain(tracker, staleToken), 0);
+        DisplayModel.recordFrameSynchronized(tracker);
+        verify(!DisplayModel.recordFrameSwapped(tracker));
+        compare(DisplayModel.advanceFrameDrain(tracker, freshToken), 2);
+        compare(DisplayModel.advanceFrameDrain(tracker, freshToken), 3);
+        DisplayModel.recordFrameSynchronized(tracker);
+        verify(DisplayModel.recordFrameSwapped(tracker));
+
+        // Reset invalidates an in-flight drain and issues a fresh token.
+        compare(DisplayModel.setFrameConfigured(tracker, false), 0);
+        var oldToken = DisplayModel.setFrameConfigured(tracker, true);
+        var resetToken = DisplayModel.resetFrameTracker(tracker);
+        verify(resetToken > oldToken);
+        compare(DisplayModel.advanceFrameDrain(tracker, oldToken), 0);
+        compare(DisplayModel.advanceFrameDrain(tracker, resetToken), 2);
+        compare(DisplayModel.advanceFrameDrain(tracker, resetToken), 3);
+        DisplayModel.recordFrameSynchronized(tracker);
+        verify(DisplayModel.recordFrameSwapped(tracker));
+    }
 }

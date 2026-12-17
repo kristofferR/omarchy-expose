@@ -528,13 +528,48 @@ Item {
     function glideAnythingLands() {
         var surfaces = surfaceInstances.instances;
         for (var index = 0; index < surfaces.length; index++)
-            if (surfaces[index] && surfaces[index].anyCardLands())
+            if (surfaces[index] && surfaces[index].hasGrid && surfaces[index].anyCardLands())
                 return true;
         return false;
+    }
+    property string workspaceGestureMode: "none"
+    function notifyWorkspaceGesture(open) {
+        if (Quickshell.env("HYPRLAND_INSTANCE_SIGNATURE"))
+            Hyprland.dispatch("(function() if rawget(_G, '__omarchy_expose_set_open') then __omarchy_expose_set_open(" + (open ? "true" : "false") + ") end end)");
+    }
+    function probeWorkspaceGesture() {
+        if (!Quickshell.env("HYPRLAND_INSTANCE_SIGNATURE"))
+            return;
+        if (workspaceGestureProbe.running) {
+            workspaceGestureProbe.queued = true;
+            return;
+        }
+        workspaceGestureProbe.detected = "none";
+        workspaceGestureProbe.running = true;
     }
     onSurfaceMountedChanged: {
         if (!root.surfaceMounted)
             root.glideFading = false;
+        root.notifyWorkspaceGesture(root.surfaceMounted);
+    }
+    readonly property bool surfacesConfigured: {
+        if (!root.surfaceMounted)
+            return false;
+        var surfaces = surfaceInstances.instances;
+        for (var index = 0; index < surfaces.length; index++) {
+            var surface = surfaces[index];
+            if (surface && surface.surfaceActive && !surface.configuredFrameDrawn)
+                return false;
+        }
+        return true;
+    }
+    // Hyprland picks the surface under a still pointer when a surface maps, not
+    // when a mapped one grows. The pre-warmed overlay grows from its parked 1x1,
+    // so until the mouse moved, clicks went to the window beneath it. Warping
+    // the cursor to where it already is runs that pick again, as mapping did.
+    onSurfacesConfiguredChanged: {
+        if (root.surfacesConfigured && root.opened)
+            Hyprland.dispatch("(function() local p = hl.get_cursor_pos(); hl.dispatch(hl.dsp.cursor.move({ x = p.x, y = p.y })) end)");
     }
     property int glideCapturesWaiting: 0
     function glideCaptureWaiting(waiting) {
@@ -546,6 +581,16 @@ Item {
     readonly property bool motionSettled: root.motionProgress >= 0.999
     property int lastRequestedBlur: -1
     property var iconCache: ({})
+    // Held inside a plain object so lazy indexing inside iconFor() never writes
+    // a QML property during binding evaluation; incremented on desktop entry
+    // changes so app-name bindings re-evaluate too.
+    readonly property var desktopEntryCache: ({ index: null })
+    property int desktopEntriesRevision: 0
+    function invalidateDesktopEntries() {
+        root.desktopEntryCache.index = null;
+        root.iconCache = {};
+        root.desktopEntriesRevision++;
+    }
     property int modelRevision: 0
     property var sessionToplevels: []
     // Each session window's card shape, by WindowModel.keyFor.
@@ -608,7 +653,12 @@ Item {
             root.multiMonitorMode, root.surfaceMounted);
     }
     readonly property var overviewKeyboardTargets: {
-        return DisplayModel.keyboardTargets(surfaceInstances.instances);
+        var active = [];
+        var surfaces = surfaceInstances.instances;
+        for (var index = 0; index < surfaces.length; index++)
+            if (surfaces[index] && surfaces[index].hasGrid)
+                active.push(surfaces[index]);
+        return DisplayModel.keyboardTargets(active);
     }
     // Every listed window, which the selection is one of. Each display's grid
     // in all-monitors mode lists only its own windows, so a window is never
@@ -665,7 +715,6 @@ Item {
         root.reorderTarget = null;
         root.animationReplay = null;
         root.addedWorkspaces = [];
-        compositorBorders.refresh();
         var blurRestoreInFlight = root.backgroundBlurReleasePhase === 1 && backgroundBlurSession.running;
         if (!blurRestoreInFlight)
             root.backgroundBlurReleasePhase = 0;
@@ -719,7 +768,12 @@ Item {
     function installLayerRule() {
         Quickshell.execDetached([root.pluginDir + "/background-blur-session", "--layer-rule"]);
     }
-    Component.onCompleted: root.installLayerRule()
+    Component.onCompleted: {
+        root.installLayerRule();
+        root.notifyWorkspaceGesture(false);
+        root.probeWorkspaceGesture();
+    }
+    Component.onDestruction: root.notifyWorkspaceGesture(false)
 
     function startDismiss(notifyShell, replay) {
         root.stopGlideGate();
@@ -1126,6 +1180,7 @@ Item {
         if (root.motionTarget > 0) {
             root.glideFading = false;
             root.scheduleBackgroundBlurUpdate();
+            compositorBorders.refresh();
             Qt.callLater(root.focusKeyboardSurface);
             var replay = root.animationReplay;
             if (replay && replay.reopened) {
@@ -1441,13 +1496,14 @@ Item {
     }
 
     function hotCornerHovered() {
-        var groups = [hotCornerInstances, surfaceInstances, backdropInstances];
-        for (var groupIndex = 0; groupIndex < groups.length; groupIndex++) {
-            var instances = groups[groupIndex].instances;
-            for (var index = 0; index < instances.length; index++)
-                if (instances[index] && instances[index].cornerHovered())
-                    return true;
-        }
+        var corners = hotCornerInstances.instances;
+        for (var cIndex = 0; cIndex < corners.length; cIndex++)
+            if (corners[cIndex] && corners[cIndex].cornerHovered())
+                return true;
+        var surfaces = surfaceInstances.instances;
+        for (var sIndex = 0; sIndex < surfaces.length; sIndex++)
+            if (surfaces[sIndex] && surfaces[sIndex].surfaceActive && surfaces[sIndex].cornerHovered())
+                return true;
         return false;
     }
 
@@ -1455,13 +1511,10 @@ Item {
     // so until one of its surfaces has seen the pointer it may still be resting
     // in the corner underneath.
     function overviewPointerSeen() {
-        var groups = [surfaceInstances, backdropInstances];
-        for (var groupIndex = 0; groupIndex < groups.length; groupIndex++) {
-            var instances = groups[groupIndex].instances;
-            for (var index = 0; index < instances.length; index++)
-                if (instances[index] && instances[index].pointerInside)
-                    return true;
-        }
+        var surfaces = surfaceInstances.instances;
+        for (var index = 0; index < surfaces.length; index++)
+            if (surfaces[index] && surfaces[index].surfaceActive && surfaces[index].pointerInside)
+                return true;
         return false;
     }
 
@@ -1511,7 +1564,7 @@ Item {
     function keyboardSurface() {
         var surfaces = surfaceInstances.instances;
         for (var index = 0; index < surfaces.length; index++)
-            if (surfaces[index] && surfaces[index].acceptsKeyboard)
+            if (surfaces[index] && surfaces[index].hasGrid && surfaces[index].acceptsKeyboard)
                 return surfaces[index];
         return null;
     }
@@ -2196,7 +2249,7 @@ Item {
         var tops = [];
         var surfaces = surfaceInstances.instances;
         for (var index = 0; index < surfaces.length; index++) {
-            if (!surfaces[index])
+            if (!surfaces[index] || !surfaces[index].hasGrid)
                 continue;
             rects = rects.concat(surfaces[index].navigationRects());
             tops = tops.concat(surfaces[index].screenToplevels);
@@ -2236,23 +2289,31 @@ Item {
         }
     }
 
+    function desktopEntriesIndex() {
+        var revision = root.desktopEntriesRevision;
+        if (!root.desktopEntryCache.index) {
+            var entries = DesktopEntries.applications ? DesktopEntries.applications.values : [];
+            root.desktopEntryCache.index = IconResolver.buildIndex(entries);
+        }
+        return root.desktopEntryCache.index;
+    }
+
     // The app's name from its desktop entry, else its app id.
     function appNameFor(top) {
         var identity = IconResolver.identityFor(top);
-        var entries = DesktopEntries.applications ? DesktopEntries.applications.values : [];
-        var entry = IconResolver.findEntry(entries, identity.candidates);
+        var entry = IconResolver.findInIndex(root.desktopEntriesIndex(), identity.candidates);
         return String((entry && entry.name) || WindowModel.appIdFor(top) || root.strings.t("window.appFallback"));
     }
 
     // Each app's name from one of its windows, else from the desktop entry
     // its app key names, else the key itself.
     function appNamesFor(keys) {
-        var entries = DesktopEntries.applications ? DesktopEntries.applications.values : [];
+        var index = root.desktopEntriesIndex();
         return keys.map(function (key) {
-            for (var index = 0; index < root.allToplevels.length; index++)
-                if (WindowModel.matchesApp(root.allToplevels[index], [key]))
-                    return root.appNameFor(root.allToplevels[index]);
-            var entry = IconResolver.findEntry(entries, [key]);
+            for (var topIndex = 0; topIndex < root.allToplevels.length; topIndex++)
+                if (WindowModel.matchesApp(root.allToplevels[topIndex], [key]))
+                    return root.appNameFor(root.allToplevels[topIndex]);
+            var entry = IconResolver.findInIndex(index, [key]);
             return String((entry && entry.name) || key);
         }).join(", ");
     }
@@ -2261,8 +2322,7 @@ Item {
         var identity = IconResolver.identityFor(top);
         if (Object.prototype.hasOwnProperty.call(root.iconCache, identity.key))
             return root.iconCache[identity.key];
-        var entries = DesktopEntries.applications ? DesktopEntries.applications.values : [];
-        var entry = IconResolver.findEntry(entries, identity.candidates);
+        var entry = IconResolver.findInIndex(root.desktopEntriesIndex(), identity.candidates);
         var iconName = entry
             ? String(entry.icon || "application-x-executable")
             : String(identity.candidates[0] || "application-x-executable");
@@ -2386,11 +2446,16 @@ Item {
         }
     }
 
+    // In-place desktop entry edits emit applicationsChanged on the singleton
+    // without changing the model's values list; listen to both signals.
+    Connections {
+        target: DesktopEntries
+        function onApplicationsChanged() { root.invalidateDesktopEntries(); }
+    }
+
     Connections {
         target: DesktopEntries.applications
-        function onValuesChanged() {
-            root.iconCache = {};
-        }
+        function onValuesChanged() { root.invalidateDesktopEntries(); }
     }
 
     Connections {
@@ -2422,7 +2487,7 @@ Item {
     FrameAnimation {
         id: glideGate
         onTriggered: {
-            if ((glideGate.currentFrame >= 2 && root.glideCapturesWaiting <= 0) || glideGate.elapsedTime > 0.3)
+            if ((glideGate.currentFrame >= 1 && root.surfacesConfigured && root.glideCapturesWaiting <= 0) || glideGate.elapsedTime > 0.3)
                 root.animateMotionTo(1);
         }
     }
@@ -2440,21 +2505,24 @@ Item {
         retained: root.wallpaperBackdrop
     }
 
-    // A hidden copy of each display's wallpaper backdrop keeps its decoded
-    // image referenced while the overview is closed. Qt drops an unreferenced
-    // image this large from its cache at once, so every opening would decode
-    // it again and show the base colour until it was ready.
+    // A lightweight hidden Image per display keeps only the active wallpaper
+    // decode size referenced in Qt's cache while closed (half size when blurred,
+    // full size when sharp), avoiding a 9-tile MultiEffect and full-res decode
+    // while idle.
     Variants {
         model: root.wallpaperBackdrop ? Quickshell.screens : []
 
-        WallpaperBackdrop {
+        Image {
             required property var modelData
+            readonly property int fullWidth: Math.ceil(modelData.width * modelData.devicePixelRatio)
+            readonly property int fullHeight: Math.ceil(modelData.height * modelData.devicePixelRatio)
             visible: false
-            width: modelData.width
-            height: modelData.height
-            pixelRatio: modelData.devicePixelRatio
             source: wallpaperSource.source
-            blur: root.effectiveBackgroundBlur
+            sourceSize: root.effectiveBackgroundBlur > 0
+                ? Qt.size(Math.ceil(fullWidth / 2), Math.ceil(fullHeight / 2))
+                : Qt.size(fullWidth, fullHeight)
+            fillMode: Image.PreserveAspectCrop
+            asynchronous: true
         }
     }
 
@@ -2560,6 +2628,87 @@ Item {
         }
     }
 
+    Process {
+        id: workspaceGestureProbe
+        property bool queued: false
+        property string detected: "none"
+        // Detect whether Hyprland has the updated hook, an older workspace-gesture
+        // helper loaded from any config path (via live Lua registry callbacks),
+        // or no workspace-gesture helper at all.
+        readonly property string legacyRegistryLua:
+            "assert(type(debug) == 'table' and type(debug.getregistry) == 'function'); "
+            + "local reg = debug.getregistry(); "
+            + "local seen = { [_G] = true }; "
+            + "if type(package) == 'table' then "
+            + "  seen[package] = true; "
+            + "  if type(package.loaded) == 'table' then seen[package.loaded] = true end; "
+            + "  if type(package.preload) == 'table' then seen[package.preload] = true end; "
+            + "end; "
+            + "if type(reg._LOADED) == 'table' then seen[reg._LOADED] = true end; "
+            + "if type(reg._PRELOAD) == 'table' then seen[reg._PRELOAD] = true end; "
+            + "local count, found = 0, false; "
+            + "local function has_ns(fn) "
+            + "  if type(debug.getupvalue) ~= 'function' then return false end; "
+            + "  local i = 1; "
+            + "  while true do "
+            + "    local k, val = debug.getupvalue(fn, i); "
+            + "    if not k then return false end; "
+            + "    if val == 'expose-window-overview' then return true end; "
+            + "    i = i + 1; "
+            + "  end; "
+            + "end; "
+            + "local function scan(v, depth) "
+            + "  if found or depth > 5 or count >= 20000 then return end; "
+            + "  count = count + 1; "
+            + "  local t = type(v); "
+            + "  if t == 'function' then "
+            + "    local info = type(debug.getinfo) == 'function' and debug.getinfo(v, 'S') or nil; "
+            + "    if (info and info.source and info.source:find('workspace%-gesture%.lua', 1, false)) or has_ns(v) then found = true end; "
+            + "    return; "
+            + "  end; "
+            + "  if t == 'table' and not seen[v] then "
+            + "    seen[v] = true; "
+            + "    for k, val in pairs(v) do "
+            + "      scan(k, depth + 1); scan(val, depth + 1); "
+            + "      if found or count >= 20000 then return end; "
+            + "    end; "
+            + "  end; "
+            + "end; "
+            + "scan(reg, 0); "
+            + "assert(found)"
+        command: [
+            "bash", "-c",
+            "if timeout --signal=TERM --kill-after=1 2 hyprctl eval 'assert(type(rawget(_G, \"__omarchy_expose_set_open\")) == \"function\")' >/dev/null 2>&1; then "
+                + "echo hook; "
+                + "elif timeout --signal=TERM --kill-after=1 2 hyprctl eval \"$1\" >/dev/null 2>&1; then "
+                + "echo legacy; "
+                + "elif timeout --signal=TERM --kill-after=1 2 hyprctl eval 'assert(type(debug) ~= \"table\" or type(debug.getregistry) ~= \"function\")' >/dev/null 2>&1 "
+                + "&& grep -RH --binary-files=without-match 'workspace-gesture\\.lua' \"${XDG_CONFIG_HOME:-$HOME/.config}/hypr\" 2>/dev/null | grep -vqE ':[[:space:]]*--'; then "
+                + "echo legacy; "
+                + "else "
+                + "echo none; "
+                + "fi",
+            "_",
+            workspaceGestureProbe.legacyRegistryLua
+        ]
+        stdout: SplitParser {
+            onRead: function (line) {
+                var value = String(line).trim();
+                if (value === "hook" || value === "legacy" || value === "none")
+                    workspaceGestureProbe.detected = value;
+            }
+        }
+        onExited: {
+            root.workspaceGestureMode = workspaceGestureProbe.detected;
+            if (root.workspaceGestureMode === "hook")
+                root.notifyWorkspaceGesture(root.surfaceMounted);
+            if (!queued)
+                return;
+            queued = false;
+            root.probeWorkspaceGesture();
+        }
+    }
+
     // Let compositor keybinds reach the resident shell without spawning a CLI.
     Connections {
         target: Hyprland
@@ -2573,12 +2722,17 @@ Item {
             if (event && event.name === "configreloaded") {
                 compositorBorders.refresh();
                 root.installLayerRule();
+                root.notifyWorkspaceGesture(root.surfaceMounted);
+                root.probeWorkspaceGesture();
                 // A reload clears every gesture, and with it the end of one
                 // the fingers are still making.
                 if (root.gestureTrack)
                     root.endGestureTrack(root.gestureTrack.slot, false);
                 root.syncGestures();
             }
+            if (event && event.name === "openlayer"
+                    && event.data === "expose-window-overview-surface" && root.surfaceMounted)
+                root.notifyWorkspaceGesture(true);
             if (event && (event.name === "activespecial" || event.name === "activewindowv2"))
                 root.handleSpecialRehideEvent(event);
             if (event && event.name === "custom" && event.data === "expose.window-overview:toggle")
@@ -2944,7 +3098,10 @@ Item {
             readonly property bool cornerOnTop: HotCorners.onTop(modelData.position)
             readonly property bool cornerOnLeft: HotCorners.onLeft(modelData.position)
             screen: modelData.screen
-            visible: !root.surfaceMounted
+            // Keep the corner PanelWindow mapped so opening Exposé never pays
+            // a synchronous EGL/render-thread teardown; clearing its input mask
+            // and tint makes it completely inert while the overview is active.
+            visible: true
             anchors {
                 top: cornerSurface.cornerOnTop
                 right: !cornerSurface.cornerOnLeft
@@ -2953,8 +3110,11 @@ Item {
             }
             implicitWidth: root.hotCornerReach
             implicitHeight: root.hotCornerReach
-            color: "#02000000"
-            mask: Region {
+            color: root.surfaceMounted ? "transparent" : "#02000000"
+            mask: root.surfaceMounted ? emptyCornerMask : activeCornerMask
+            Region { id: emptyCornerMask }
+            Region {
+                id: activeCornerMask
                 Region {
                     x: 0
                     y: cornerSurface.cornerOnTop ? 0 : root.hotCornerReach - root.hotCornerDepth
@@ -2987,158 +3147,257 @@ Item {
         }
     }
 
-    component OverviewSurface: PanelWindow { // qmllint disable uncreatable-type
-        id: surface
-        required property var modelData
-        screen: modelData
-        visible: true
-        anchors {
-            top: true
-            right: true
-            bottom: true
-            left: true
-        }
-        color: "transparent"
-        exclusionMode: ExclusionMode.Ignore
-        WlrLayershell.namespace: "expose-window-overview"
-        WlrLayershell.layer: WlrLayer.Overlay
-        // Hyprland restricts pointer hit testing to exclusive surfaces too.
-        // Every backdrop must participate so clicks on other displays arrive.
-        WlrLayershell.keyboardFocus: root.opened ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
-        // Glide draws its previews opaque from the first frame, over their own
-        // windows; its backdrop fades instead of the whole overlay.
-        HyprlandWindow.opacity: root.glideMotion ? 1 : root.motionProgress
-        BackgroundEffect.blurRegion: root.desktopBackgroundBlur > 0 // qmllint disable missing-type
-                && !root.backgroundBlurFailed
-            ? backgroundBlurRegion
-            : null
-        readonly property bool pointerInside: overviewPointer.hovered
-        // The configured corners on this display.
-        readonly property var openCorners: root.hotCornerSurfaces.filter(function (corner) {
-            return corner.screen === surface.modelData;
-        })
-        function cornerHovered() {
-            for (var index = 0; index < openCornerTargets.count; index++) {
-                var target = openCornerTargets.itemAt(index) as HotCornerTarget;
-                if (target && target.hovered)
-                    return true;
-            }
-            return false;
-        }
-
-        Region {
-            id: backgroundBlurRegion
-            item: surface.contentItem
-        }
-
-        // In Glide it is also the cover that hides the real windows while the
-        // overview is open: up before the previews leave them, down only once
-        // they have flown back.
-        Loader {
-            anchors.fill: parent
-            active: root.wallpaperBackdrop
-            opacity: root.glideCover
-            sourceComponent: WallpaperBackdrop {
-                source: wallpaperSource.source
-                blur: root.effectiveBackgroundBlur
-                blurStrength: root.glideBackdrop
-                // The screen's ratio, as the cached copy above uses: the window's can
-                // start at 1 and change once the compositor sends its scale.
-                pixelRatio: surface.modelData.devicePixelRatio
-                color: Qt.rgba(Commons.Color.background.r, Commons.Color.background.g, Commons.Color.background.b, 1)
-            }
-        }
-
-        Rectangle {
-            anchors.fill: parent
-            color: "black"
-            opacity: root.effectiveBackgroundDim / 100 * root.glideCover * root.glideBackdrop
-        }
-
-        // Losing the keyboard means Hyprland has already handed focus back,
-        // so the chosen window's focus can be dispatched without waiting for
-        // the closing animation.
-        Item {
-            Window.onActiveChanged: {
-                if (surface.modelData === root.effectiveOverviewScreen
-                        && !Window.active && (root.pendingActivation || root.pendingWorkspace))
-                    root.dispatchPendingActivation();
-            }
-        }
-
-        MouseArea {
-            anchors.fill: parent
-            acceptedButtons: Qt.AllButtons
-            // Glide's short wait for the captures shows the desktop as it is;
-            // a click then is not meant for the overview.
-            enabled: !root.glideGateActive
-            onClicked: {
-                // A click beside Quick Look closes the preview, on the display
-                // showing it; anywhere else it dismisses the overview.
-                var preview = root.previewToplevel || root.previewExitToplevel;
-                var previewHere = root.multiMonitorMode === "all-monitors"
-                    ? root.toplevelsForScreen(String(surface.modelData.name || "")).indexOf(preview) !== -1
-                    : surface.modelData === root.effectiveOverviewScreen;
-                if (preview && previewHere)
-                    root.clearPreview();
-                else
-                    root.dismiss();
-            }
-            onWheel: function (wheel) { wheel.accepted = true; }
-        }
-
-        HoverHandler {
-            id: overviewPointer
-            onHoveredChanged: {
-                if (hovered)
-                    root.scheduleHotCornerRearm();
-            }
-        }
-
-        Repeater {
-            id: openCornerTargets
-            model: surface.openCorners
-
-            HotCornerTarget {
-                required property var modelData
-                width: root.hotCornerReach
-                height: root.hotCornerReach
-                x: onLeft ? 0 : surface.width - width
-                y: onTop ? 0 : surface.height - height
-                z: 100
-                enabled: root.surfaceMounted
-                onTop: HotCorners.onTop(modelData.position)
-                onLeft: HotCorners.onLeft(modelData.position)
-                onEntered: root.triggerHotCorner(String(surface.modelData.name || ""), modelData.position)
-                onExited: root.scheduleHotCornerRearm()
-            }
-        }
-    }
-
+    // Active-only marker under the legacy namespace so an older
+    // workspace-gesture.lua loaded before Hyprland reloads still pauses
+    // workspace swipes while Exposé is open.
     Variants {
-        id: backdropInstances
-        model: root.backdropScreens
-        OverviewSurface {
-            Item {
-                anchors.fill: parent
-                focus: true
-                Keys.forwardTo: root.opened ? root.overviewKeyboardTargets : []
-            }
+        model: root.surfaceMounted && root.workspaceGestureMode === "legacy" && root.effectiveOverviewScreen
+            ? [root.effectiveOverviewScreen]
+            : []
+
+        PanelWindow { // qmllint disable uncreatable-type
+            required property var modelData
+            screen: modelData
+            visible: true
+            implicitWidth: 1
+            implicitHeight: 1
+            color: "transparent"
+            exclusionMode: ExclusionMode.Ignore
+            WlrLayershell.namespace: "expose-window-overview"
+            WlrLayershell.layer: WlrLayer.Background
+            WlrLayershell.exclusiveZone: -1
+            WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
+            mask: Region {}
         }
     }
 
+    // One pre-warmed PanelWindow per display. While closed it stays parked as a
+    // 1x1 transparent, click-through Background layer so its QRhi/EGL context
+    // and pipeline cache stay warm with negligible VRAM and zero interference
+    // with fullscreen apps or workspace gestures. On open it expands to a
+    // fullscreen Overlay surface without creating a new graphics context.
     Variants {
         id: surfaceInstances
-        model: root.mountedScreens
+        model: Quickshell.screens
 
-        OverviewSurface {
+        PanelWindow { // qmllint disable uncreatable-type
             id: overviewWindow
+            required property var modelData
+            readonly property bool hasGrid: root.mountedScreens.indexOf(overviewWindow.modelData) !== -1
+            readonly property bool hasBackdrop: root.backdropScreens.indexOf(overviewWindow.modelData) !== -1
+            readonly property bool surfaceActive: overviewWindow.hasGrid || overviewWindow.hasBackdrop
+            readonly property real layoutWidth: overviewWindow.width > 1
+                ? overviewWindow.width
+                : (overviewWindow.modelData ? overviewWindow.modelData.width : 0)
+            readonly property real layoutHeight: overviewWindow.height > 1
+                ? overviewWindow.height
+                : (overviewWindow.modelData ? overviewWindow.modelData.height : 0)
+            readonly property bool surfaceConfigured: overviewWindow.surfaceActive
+                && (overviewWindow.modelData && overviewWindow.modelData.width > 1 && overviewWindow.modelData.height > 1
+                    ? (overviewWindow.width >= Math.floor(overviewWindow.modelData.width * 0.5)
+                        && overviewWindow.height >= Math.floor(overviewWindow.modelData.height * 0.5))
+                    : (overviewWindow.width > 0 && overviewWindow.height > 0))
+            readonly property var frameTracker: DisplayModel.createFrameTracker()
+            property bool configuredFrameDrawn: false
+            function scheduleConfiguredFrameDrain(token) {
+                if (token <= 0)
+                    return;
+                // Two Qt.callLater hops guarantee the second callback runs in a
+                // fresh QMetaCallEvent posted strictly behind any pre-configure
+                // afterSynchronizing signals, even if an earlier callLater batch
+                // was already queued.
+                Qt.callLater(function () {
+                    if (DisplayModel.advanceFrameDrain(overviewWindow.frameTracker, token) !== 2)
+                        return;
+                    Qt.callLater(function () {
+                        if (DisplayModel.advanceFrameDrain(overviewWindow.frameTracker, token) === 3
+                                && overviewWindow.surfaceConfigured && surfaceWindowProbe.Window.window)
+                            surfaceWindowProbe.Window.window.update();
+                    });
+                });
+            }
+            onSurfaceActiveChanged: {
+                if (!overviewWindow.surfaceActive)
+                    overviewWindow.configuredFrameDrawn = false;
+            }
+            onSurfaceConfiguredChanged: {
+                var token = DisplayModel.setFrameConfigured(overviewWindow.frameTracker, overviewWindow.surfaceConfigured);
+                if (!overviewWindow.surfaceConfigured) {
+                    overviewWindow.configuredFrameDrawn = false;
+                    return;
+                }
+                overviewWindow.scheduleConfiguredFrameDrain(token);
+                if (overviewWindow.acceptsKeyboard && root.opened)
+                    Qt.callLater(root.focusKeyboardSurface);
+            }
+
+            screen: modelData
+            visible: true
+            anchors {
+                top: overviewWindow.surfaceActive
+                right: overviewWindow.surfaceActive
+                bottom: overviewWindow.surfaceActive
+                left: overviewWindow.surfaceActive
+            }
+            implicitWidth: 1
+            implicitHeight: 1
+            color: "transparent"
+            exclusionMode: ExclusionMode.Ignore
+            WlrLayershell.namespace: "expose-window-overview-surface"
+            WlrLayershell.layer: overviewWindow.surfaceActive ? WlrLayer.Overlay : WlrLayer.Background
+            WlrLayershell.exclusiveZone: -1
+            // Hyprland restricts pointer hit testing to exclusive surfaces too.
+            // Every backdrop must participate so clicks on other displays arrive.
+            WlrLayershell.keyboardFocus: overviewWindow.surfaceActive && root.opened
+                ? WlrKeyboardFocus.Exclusive
+                : WlrKeyboardFocus.None
+            // Glide draws its previews opaque from the first frame, over their own
+            // windows; its backdrop fades instead of the whole overlay.
+            HyprlandWindow.opacity: overviewWindow.surfaceConfigured
+                ? (root.glideMotion ? 1 : root.motionProgress)
+                : 0
+            BackgroundEffect.blurRegion: overviewWindow.surfaceConfigured && root.desktopBackgroundBlur > 0 // qmllint disable missing-type
+                    && !root.backgroundBlurFailed
+                ? backgroundBlurRegion
+                : null
+            mask: overviewWindow.surfaceActive ? null : emptySurfaceMask
+            Region { id: emptySurfaceMask }
+            readonly property bool pointerInside: overviewWindow.surfaceActive && overviewPointer.hovered
+            // The configured corners on this display.
+            readonly property var openCorners: root.hotCornerSurfaces.filter(function (corner) {
+                return corner.screen === overviewWindow.modelData;
+            })
+            function cornerHovered() {
+                if (!overviewWindow.surfaceActive)
+                    return false;
+                for (var index = 0; index < openCornerTargets.count; index++) {
+                    var target = openCornerTargets.itemAt(index) as HotCornerTarget;
+                    if (target && target.hovered)
+                        return true;
+                }
+                return false;
+            }
+
+            Region {
+                id: backgroundBlurRegion
+                item: overviewWindow.contentItem
+            }
+
+            // In Glide it is also the cover that hides the real windows while the
+            // overview is open: up before the previews leave them, down only once
+            // they have flown back. Sized from layoutWidth/Height so decoding and
+            // texture upload never start at the parked 1x1 size.
+            Loader {
+                width: overviewWindow.layoutWidth
+                height: overviewWindow.layoutHeight
+                active: root.wallpaperBackdrop && overviewWindow.surfaceActive
+                visible: overviewWindow.surfaceConfigured
+                opacity: root.glideCover
+                sourceComponent: WallpaperBackdrop {
+                    source: wallpaperSource.source
+                    blur: root.effectiveBackgroundBlur
+                    blurStrength: root.glideBackdrop
+                    // The screen's ratio, as the cached copy above uses: the window's can
+                    // start at 1 and change once the compositor sends its scale.
+                    pixelRatio: overviewWindow.modelData.devicePixelRatio
+                    color: Qt.rgba(Commons.Color.background.r, Commons.Color.background.g, Commons.Color.background.b, 1)
+                }
+            }
+
+            Rectangle {
+                anchors.fill: parent
+                visible: overviewWindow.surfaceConfigured
+                color: "black"
+                opacity: root.effectiveBackgroundDim / 100 * root.glideCover * root.glideBackdrop
+            }
+
+            // Losing the keyboard means Hyprland has already handed focus back,
+            // so the chosen window's focus can be dispatched without waiting for
+            // the closing animation. Also tracks when the first fullscreen frame
+            // has been presented so Glide starts without waiting extra frames.
+            Item {
+                id: surfaceWindowProbe
+                Window.onWindowChanged: {
+                    var token = DisplayModel.resetFrameTracker(overviewWindow.frameTracker);
+                    if (token > 0 && overviewWindow.surfaceConfigured)
+                        overviewWindow.scheduleConfiguredFrameDrain(token);
+                }
+                Window.onActiveChanged: {
+                    if (overviewWindow.surfaceActive
+                            && overviewWindow.modelData === root.effectiveOverviewScreen
+                            && !Window.active && (root.pendingActivation || root.pendingWorkspace))
+                        root.dispatchPendingActivation();
+                }
+                Connections {
+                    target: surfaceWindowProbe.Window.window
+                    function onAfterSynchronizing() {
+                        DisplayModel.recordFrameSynchronized(overviewWindow.frameTracker);
+                    }
+                    function onFrameSwapped() {
+                        if (DisplayModel.recordFrameSwapped(overviewWindow.frameTracker)
+                                && overviewWindow.surfaceConfigured && !overviewWindow.configuredFrameDrawn)
+                            overviewWindow.configuredFrameDrawn = true;
+                    }
+                }
+            }
+
+            MouseArea {
+                anchors.fill: parent
+                acceptedButtons: Qt.AllButtons
+                // Glide's short wait for the captures shows the desktop as it is;
+                // a click then is not meant for the overview.
+                enabled: overviewWindow.surfaceActive && !root.glideGateActive
+                onClicked: {
+                    // A click beside Quick Look closes the preview, on the display
+                    // showing it; anywhere else it dismisses the overview.
+                    var preview = root.previewToplevel || root.previewExitToplevel;
+                    var previewHere = root.multiMonitorMode === "all-monitors"
+                        ? root.toplevelsForScreen(String(overviewWindow.modelData.name || "")).indexOf(preview) !== -1
+                        : overviewWindow.modelData === root.effectiveOverviewScreen;
+                    if (preview && previewHere)
+                        root.clearPreview();
+                    else
+                        root.dismiss();
+                }
+                onWheel: function (wheel) { wheel.accepted = true; }
+            }
+
+            HoverHandler {
+                id: overviewPointer
+                enabled: overviewWindow.surfaceActive
+                onHoveredChanged: {
+                    if (hovered && overviewWindow.surfaceActive)
+                        root.scheduleHotCornerRearm();
+                }
+            }
+
+            Repeater {
+                id: openCornerTargets
+                model: overviewWindow.openCorners
+
+                HotCornerTarget {
+                    required property var modelData
+                    width: root.hotCornerReach
+                    height: root.hotCornerReach
+                    x: onLeft ? 0 : overviewWindow.layoutWidth - width
+                    y: onTop ? 0 : overviewWindow.layoutHeight - height
+                    z: 100
+                    enabled: overviewWindow.surfaceActive
+                    onTop: HotCorners.onTop(modelData.position)
+                    onLeft: HotCorners.onLeft(modelData.position)
+                    onEntered: root.triggerHotCorner(String(overviewWindow.modelData.name || ""), modelData.position)
+                    onExited: root.scheduleHotCornerRearm()
+                }
+            }
+
             readonly property string screenName: String(modelData.name || "")
             // The display whose workspaces the strip shows; number keys act on it.
             readonly property string stripScreenName: workspaceStripLoader.item
                 ? workspaceStripLoader.item.shownScreenName // qmllint disable missing-property
                 : overviewWindow.screenName
             readonly property bool acceptsKeyboard: {
+                if (!overviewWindow.hasGrid)
+                    return false;
                 var wanted = root.effectiveOverviewScreenName;
                 if (wanted)
                     return String(modelData.name || "") === wanted;
@@ -3159,7 +3418,7 @@ Item {
             // updates no card.
             readonly property var screenToplevelsSource: {
                 var revision = root.modelRevision;
-                return root.toplevelsForScreen(String(modelData.name || ""));
+                return overviewWindow.hasGrid ? root.toplevelsForScreen(String(modelData.name || "")) : [];
             }
             property var screenToplevels: []
             // Each listed window's place in screenToplevels, by WindowModel.keyFor.
@@ -3193,7 +3452,7 @@ Item {
             // solely when its membership changes.
             readonly property var cardToplevelsSource: {
                 var revision = root.modelRevision;
-                return root.toplevelsOnScreen(String(modelData.name || ""));
+                return overviewWindow.hasGrid ? root.toplevelsOnScreen(String(modelData.name || "")) : [];
             }
             property var cardToplevels: []
 
@@ -3276,15 +3535,17 @@ Item {
 
             Item {
                 anchors.fill: parent
-                focus: !overviewWindow.acceptsKeyboard
-                Keys.forwardTo: root.opened ? root.overviewKeyboardTargets : []
+                focus: overviewWindow.surfaceActive && !overviewWindow.acceptsKeyboard
+                Keys.forwardTo: root.opened && overviewWindow.surfaceActive ? root.overviewKeyboardTargets : []
             }
 
             Item {
                 id: keyCatcher
-                anchors.fill: parent
+                width: overviewWindow.layoutWidth
+                height: overviewWindow.layoutHeight
+                visible: overviewWindow.hasGrid
                 focus: overviewWindow.acceptsKeyboard
-                enabled: root.opened
+                enabled: root.opened && overviewWindow.hasGrid
                 scale: root.animationStyle === "zoom"
                     ? 0.82 + 0.18 * root.motionProgress
                     : (root.animationStyle === "slide"
@@ -3294,8 +3555,8 @@ Item {
                             : 1))
                 transformOrigin: Item.Center
                 transform: Translate {
-                    x: overviewWindow.width * root.slideOffsetFraction * root.slideVector.x
-                    y: overviewWindow.height * root.slideOffsetFraction * root.slideVector.y
+                    x: overviewWindow.layoutWidth * root.slideOffsetFraction * root.slideVector.x
+                    y: overviewWindow.layoutHeight * root.slideOffsetFraction * root.slideVector.y
                 }
                 Keys.priority: Keys.BeforeItem
                 Keys.onPressed: function (event) {
@@ -3325,7 +3586,7 @@ Item {
                         id: searchBar
                         opacity: root.glideChrome
                         Layout.alignment: Qt.AlignHCenter
-                        Layout.preferredWidth: Math.min(Style.space(760), overviewWindow.width - Style.space(48))
+                        Layout.preferredWidth: Math.min(Style.space(760), overviewWindow.layoutWidth - Style.space(48))
                         Layout.preferredHeight: Style.space(48)
                         radius: Style.cornerRadius
                         color: Commons.Color.menu.background
@@ -3407,7 +3668,7 @@ Item {
                         Layout.leftMargin: Style.space(64)
                         Layout.rightMargin: Style.space(64)
                         Layout.preferredHeight: item ? item.implicitHeight : 0 // qmllint disable missing-property
-                        active: root.workspaceStrip
+                        active: root.workspaceStrip && overviewWindow.hasGrid
                         visible: active
                         opacity: root.glideChrome
 
@@ -3431,7 +3692,7 @@ Item {
                         // Quick Look can cover the search bar, but must clear the notch.
                         readonly property rect previewBounds: Qt.rect(-overviewColumn.x - overviewArea.x,
                             overviewColumn.notchInset - overviewColumn.y - overviewArea.y,
-                            overviewWindow.width, overviewWindow.height - overviewColumn.notchInset)
+                            overviewWindow.layoutWidth, overviewWindow.layoutHeight - overviewColumn.notchInset)
                         readonly property var windowLayout: {
                             var revision = root.modelRevision;
                             var ratios = overviewWindow.screenToplevels.map(function (top) { return root.aspectRatioFor(top); });
@@ -3515,7 +3776,7 @@ Item {
                             opacity: 0.7
                             font.family: Style.font.menuFamily
                             font.pixelSize: Style.font.display
-                            layer.enabled: true
+                            layer.enabled: visible
                             layer.effect: BackdropShadow {}
                         }
                     }
@@ -3531,7 +3792,7 @@ Item {
                         visible: root.showFooter && overviewWindow.acceptsKeyboard
                         opacity: root.glideChrome
                         // The hints sit on the backdrop, like the floating card footers.
-                        layer.enabled: true
+                        layer.enabled: visible && root.glideChrome > 0
                         layer.effect: BackdropShadow {}
 
                         Text {
@@ -3570,21 +3831,27 @@ Item {
                     }
                 }
 
+                // Load SettingsView by URL so its QML is compiled on demand
+                // rather than at shell startup.
                 Loader {
                     id: settingsLayerLoader
                     anchors.fill: parent
-                    active: root.settingsOpen && overviewWindow.acceptsKeyboard
+                    active: root.settingsOpen && overviewWindow.hasGrid && overviewWindow.acceptsKeyboard
                     z: 200
+                    function syncSource() {
+                        if (active)
+                            setSource(Qt.resolvedUrl("SettingsView.qml"), {
+                                controller: root,
+                                hostWindow: overviewWindow
+                            });
+                        else
+                            source = "";
+                    }
+                    onActiveChanged: syncSource()
+                    Component.onCompleted: syncSource()
                     onLoaded: {
                         if (overviewWindow.acceptsKeyboard)
                             Qt.callLater(overviewWindow.focusSettingsCategory);
-                    }
-
-                    sourceComponent: Component {
-                        SettingsView {
-                            controller: root
-                            hostWindow: overviewWindow
-                        }
                     }
                 }
 

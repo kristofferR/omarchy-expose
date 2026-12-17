@@ -9,10 +9,18 @@
 local root = arg[0]:match("^(.*)/tests/[^/]+$") or "."
 local omarchy_gestures = (arg[1] or "/usr/share/omarchy") .. "/default/hypr/gestures.lua"
 local namespace = "expose-window-overview"
+local surface_namespace = "expose-window-overview-surface"
 local axis_of = { left = "horizontal", right = "horizontal", up = "vertical", down = "vertical", pinchin = "pinch", pinchout = "pinch" }
 
-local function hyprland(open_layers)
-  local state = { gestures = {}, errors = {}, dispatched = {}, handlers = {}, layers = open_layers or 0 }
+local function hyprland(open_layers, open_surfaces)
+  local state = {
+    gestures = {},
+    errors = {},
+    dispatched = {},
+    handlers = {},
+    layers = open_layers or 0,
+    surfaces = open_surfaces or 0,
+  }
   local hl = { dsp = { window = {} } }
 
   function hl.dsp.focus(target) return "focus " .. tostring(target.workspace) end
@@ -21,9 +29,15 @@ local function hyprland(open_layers)
   function hl.dsp.event(name) return "event " .. name end
   function hl.dispatch(what) table.insert(state.dispatched, what) end
 
-  function hl.get_layers()
+  function hl.get_layers(filter)
     local layers = {}
-    for index = 1, state.layers do layers[index] = { namespace = namespace } end
+    local wanted = filter and filter.namespace or nil
+    if wanted == nil or wanted == namespace then
+      for _ = 1, state.layers do table.insert(layers, { namespace = namespace }) end
+    end
+    if wanted == nil or wanted == surface_namespace then
+      for _ = 1, state.surfaces do table.insert(layers, { namespace = surface_namespace }) end
+    end
     return layers
   end
 
@@ -77,6 +91,11 @@ local function hyprland(open_layers)
     for _, handler in ipairs(state.handlers["layer." .. event] or {}) do handler({ namespace = namespace }) end
   end
 
+  function state.surface(event)
+    state.surfaces = state.surfaces + (event == "opened" and 1 or -1)
+    for _, handler in ipairs(state.handlers["layer." .. event] or {}) do handler({ namespace = surface_namespace }) end
+  end
+
   state.hl = hl
   return state
 end
@@ -90,8 +109,8 @@ end
 -- Loads the helper as input.lua would, after Omarchy's gestures when the
 -- scenario has them. `check` gets the model and what Omarchy's own three-finger
 -- swipes did before the helper loaded.
-local function scenario(with_omarchy, options, check, open_layers)
-  local state = hyprland(open_layers)
+local function scenario(with_omarchy, options, check, open_layers, open_surfaces)
+  local state = hyprland(open_layers, open_surfaces)
   local omarchy = {}
   _G.hl = state.hl
   package.loaded["default.hypr.gestures"] = nil
@@ -260,5 +279,72 @@ scenario(true, { fingers = 3 }, function(state, omarchy)
   check_hyprland_swipe(state, 3)
   expect(state.swipe(4, "left"), omarchy.move, "Omarchy's four-finger swipe")
 end)
+
+-- The pre-warmed overview notifies workspace-gesture.lua through its Lua hook.
+scenario(true, nil, function(state, omarchy)
+  expect(type(_G.__omarchy_expose_set_open), "function", "open hook is registered")
+  _G.__omarchy_expose_set_open(true)
+  expect(state.swipe(3, "left"), "nothing", "Omarchy's swipe paused via open hook")
+  expect(state.swipe(3, "right"), "nothing", "Omarchy's swipe paused via open hook")
+  _G.__omarchy_expose_set_open(false)
+  expect(state.swipe(3, "left"), omarchy.left, "Omarchy's swipe resumed via open hook")
+end, 0, 1)
+
+scenario(false, { fingers = 3 }, function(state)
+  expect(state.swipe(3, "left"), "workspace", "Hyprland swipe before open hook")
+  _G.__omarchy_expose_set_open(true)
+  expect(state.swipe(3, "left"), "nothing", "Hyprland swipe paused via open hook")
+  _G.__omarchy_expose_set_open(false)
+  expect(state.swipe(3, "left"), "workspace", "Hyprland swipe resumed via open hook")
+end, 0, 1)
+
+-- A delayed open notification arriving after the last surface closed must not
+-- pause swipes with zero surfaces mapped.
+scenario(false, { fingers = 3 }, function(state)
+  _G.__omarchy_expose_set_open(true)
+  expect(state.swipe(3, "left"), "nothing", "swipe paused while surface is mapped")
+  state.surface("closed")
+  expect(state.swipe(3, "left"), "workspace", "closing last surface resumes swipe")
+  _G.__omarchy_expose_set_open(true)
+  expect(state.swipe(3, "left"), "workspace", "stale open notification with zero surfaces is ignored")
+end, 0, 1)
+
+-- A shell exit without a close notification unmaps the pre-warmed surface(s),
+-- automatically resuming workspace swipes once the last surface closes.
+scenario(false, { fingers = 3 }, function(state)
+  expect(state.swipe(3, "left"), "workspace", "parked surfaces do not pause swipes")
+  _G.__omarchy_expose_set_open(true)
+  expect(state.swipe(3, "left"), "nothing", "swipe paused while open")
+  state.surface("closed")
+  expect(state.swipe(3, "left"), "nothing", "closing one display keeps swipes paused")
+  state.surface("closed")
+  expect(state.swipe(3, "left"), "workspace", "closing the last surface resumes swipes after crash")
+end, 0, 2)
+
+-- Reloading Hyprland while Exposé is open preserves surface tracking so the
+-- overview's reload notification re-pauses swipes and a crash still recovers.
+scenario(true, nil, function(state, omarchy)
+  expect(state.swipe(3, "left"), omarchy.left, "fresh helper starts unpaused with only parked surface")
+  _G.__omarchy_expose_set_open(true)
+  expect(state.swipe(3, "left"), "nothing", "reload notification re-pauses Omarchy swipe")
+  state.surface("closed")
+  expect(state.swipe(3, "left"), omarchy.left, "surface unmap after reload resumes Omarchy swipe")
+end, 0, 1)
+
+-- Replacing the last display can close the old surface through zero before
+-- Hyprland maps the replacement; re-asserting from Hyprland's openlayer event
+-- follows the compositor's own map order and restores swipe pausing.
+scenario(false, { fingers = 3 }, function(state)
+  _G.__omarchy_expose_set_open(true)
+  expect(state.swipe(3, "left"), "nothing", "swipe paused before last display disconnects")
+  state.surface("closed")
+  expect(state.swipe(3, "left"), "workspace", "old surface closing through zero clears open state")
+  -- Hyprland maps replacement (layer.opened + openlayer), then Overview re-asserts:
+  state.surface("opened")
+  _G.__omarchy_expose_set_open(true)
+  expect(state.swipe(3, "left"), "nothing", "openlayer re-assertion re-pauses swipe while open")
+  _G.__omarchy_expose_set_open(false)
+  expect(state.swipe(3, "left"), "workspace", "closing Exposé resumes swipe after reconnect")
+end, 0, 1)
 
 print("gesture check: all checks passed")

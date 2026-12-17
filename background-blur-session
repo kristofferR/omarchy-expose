@@ -11,8 +11,10 @@ run_hyprctl() {
 
 # The overview owns its opacity transition. Prevent Hyprland from snapshotting
 # the unmapped layer and applying a second fade after the QML animation ends.
+layer_rule_lua='if rawget(_G, "__omarchy_expose_layer_rule_v2") == nil then __omarchy_expose_layer_rule_v2 = hl.layer_rule({ name = "omarchy-expose-layer-v2", match = { namespace = "^expose-window-overview(-surface)?$" }, no_anim = true, animation = "none" }) end'
+
 install_layer_rule() {
-  run_hyprctl eval 'if rawget(_G, "__omarchy_expose_layer_rule") == nil then __omarchy_expose_layer_rule = hl.layer_rule({ name = "omarchy-expose-layer", match = { namespace = "^expose-window-overview$" }, no_anim = true, animation = "none" }) end' >/dev/null
+  run_hyprctl eval "$layer_rule_lua" >/dev/null
 }
 
 # Installs only the layer rule, for openings that leave the desktop blur alone.
@@ -39,7 +41,7 @@ fi
 exec 9<"$lock_dir/."
 flock 9
 
-install_layer_rule
+layer_rule_installed=false
 
 IFS=$'\t' read -r saved_enabled saved_size saved_contrast < <(
   run_hyprctl --batch -j 'getoption decoration:blur:enabled; getoption decoration:blur:size; getoption decoration:blur:contrast' |
@@ -71,7 +73,15 @@ apply_saved_blur() {
 
 apply_blur_effect() {
   local size=$1
-  run_hyprctl eval "hl.config({ decoration = { blur = { enabled = true, size = ${size}, contrast = ${saved_contrast} } } })" >/dev/null 2>&1
+  local prefix=""
+  if [[ $layer_rule_installed != true ]]; then
+    prefix="${layer_rule_lua}; "
+  fi
+  if run_hyprctl eval "${prefix}hl.config({ decoration = { blur = { enabled = true, size = ${size}, contrast = ${saved_contrast} } } })" >/dev/null 2>&1; then
+    layer_rule_installed=true
+    return 0
+  fi
+  return 1
 }
 
 retry_saved_blur() {
@@ -116,7 +126,14 @@ while IFS= read -r candidate; do
         requested_size=20
       fi
     fi
-    IFS= read -r -t 0.02 candidate || break
+    # Coalesce any blur updates already buffered in stdin without sleeping:
+    # the overview debounces slider drags, so waiting 20ms here would stall
+    # both initial launch and closing restoration.
+    if IFS= read -r -t 0; then
+      IFS= read -r candidate || break
+    else
+      break
+    fi
   done
 
   if [[ $close_requested == true ]]; then
