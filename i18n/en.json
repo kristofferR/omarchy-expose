@@ -112,7 +112,7 @@
   "settings.gestures.fourFingerSwipeUp": "Four-finger swipe up",
   "settings.gestures.fourFingers": "Four fingers",
   "settings.gestures.inUse": "In use",
-  "settings.gestures.omarchyNote": "* One of Omarchy's default gestures. Choose it on any gesture, or something else in its place.",
+  "settings.gestures.omarchyNote": "* Omarchy's default for that gesture. Its gestures can also be chosen anywhere else.",
   "settings.gestures.pinch": "Pinch",
   "settings.gestures.spread": "Spread",
   "settings.gestures.swipeDown": "Swipe down",

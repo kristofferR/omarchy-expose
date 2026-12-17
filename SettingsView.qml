@@ -37,7 +37,7 @@ Item {
         });
     }
     // A gesture's actions: Exposé's, and Omarchy's default gestures that
-    // Omarchy defines, marked with a star.
+    // Omarchy defines, the one whose default place this is marked with a star.
     function gestureOptions(slot) {
         var side = slot.slice(2) === "side";
         // Corner actions keep the corners' translations.
@@ -50,7 +50,7 @@ Item {
         return options.filter(function (option) {
             return !Gestures.isOmarchyAction(option.value) || Gestures.omarchyDefines(Gestures.omarchyHomes[option.value], defined);
         }).map(function (option) {
-            return Gestures.isOmarchyAction(option.value) ? Object.assign({}, option, { label: option.label + "*" }) : option;
+            return Gestures.omarchyHomes[option.value] === slot ? Object.assign({}, option, { label: option.label + "*" }) : option;
         });
     }
     // Gesture names by Gestures.js kind, and each slot's whole title, since

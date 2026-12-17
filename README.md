@@ -144,7 +144,7 @@ Omarchy has gestures of its own, and the grid shows them, starred, where Omarchy
 | Pinch | Off | Off |
 | Spread | Off | Off |
 
-Each of them is also an action you can choose on any other gesture: Agent console, Omarchy menu, and Fullscreen on any swipe up, swipe down, pinch, or spread, and Switch workspace and Move window on either swipe left / right. A starred gesture moved elsewhere keeps working as Omarchy defines it, and its own place gets whatever you choose there, Off included. Nothing changes until you choose: App windows is Exposé's default for four-finger swipe down only where Omarchy has no gesture of its own there.
+The star marks Omarchy's default place only. Each of them is also an action, without the star, that you can choose on any other gesture: Agent console, Omarchy menu, and Fullscreen on any swipe up, swipe down, pinch, or spread, and Switch workspace and Move window on either swipe left / right. A starred gesture moved elsewhere keeps working as Omarchy defines it, and its own place gets whatever you choose there, Off included. Nothing changes until you choose: App windows is Exposé's default for four-finger swipe down only where Omarchy has no gesture of its own there.
 
 A gesture your own Hyprland config sets shows as **In use** and stays yours. A gesture can only be replaced by its fingers and direction, though, so if your config put one of its own exactly where Omarchy's was, choosing something else in that cell replaces yours. A `hyprctl reload` or the next login restores exactly what your config sets.
 
