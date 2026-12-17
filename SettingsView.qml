@@ -36,24 +36,21 @@ Item {
             return copy;
         });
     }
-    // What Omarchy's default gestures are called, by Gestures.omarchyDefaults.
-    readonly property var omarchyGestureLabels: ({
-        console: tr("settings.gestures.omarchy.console"),
-        menu: tr("settings.gestures.omarchy.menu"),
-        fullscreen: tr("settings.gestures.omarchy.fullscreen"),
-        switchWorkspace: tr("settings.gestures.omarchy.switchWorkspace"),
-        moveWindow: tr("settings.gestures.omarchy.moveWindow"),
-        other: tr("settings.gestures.omarchy.other")
-    })
-    // A gesture's actions, with Omarchy's default, starred, in place of Off
-    // where turning Exposé's off leaves that default.
-    function gestureOptions(side, omarchy) {
+    // A gesture's actions: Exposé's, and Omarchy's default gestures that
+    // Omarchy defines, marked with a star.
+    function gestureOptions(slot) {
+        var side = slot.slice(2) === "side";
+        // Corner actions keep the corners' translations.
         var options = side ? translatedOptions("sideAction", SettingsSchema.sideActionOptions())
-            : translatedOptions("cornerAction", SettingsSchema.cornerActionOptions());
-        if (!omarchy)
-            return options;
-        return options.map(function (option) {
-            return option.value === "off" ? Object.assign({}, option, { label: settingsView.omarchyGestureLabels[omarchy] + "*" }) : option;
+            : SettingsSchema.gestureActionOptions().map(function (option) {
+                return (Gestures.isOmarchyAction(option.value) ? translatedOptions("gestureAction", [option])
+                    : translatedOptions("cornerAction", [option]))[0];
+            });
+        var defined = settingsView.controller.omarchyGestures;
+        return options.filter(function (option) {
+            return !Gestures.isOmarchyAction(option.value) || Gestures.omarchyDefines(Gestures.omarchyHomes[option.value], defined);
+        }).map(function (option) {
+            return Gestures.isOmarchyAction(option.value) ? Object.assign({}, option, { label: option.label + "*" }) : option;
         });
     }
     // Gesture names by Gestures.js kind, and each slot's whole title, since
@@ -809,13 +806,12 @@ Item {
         }
     }
 
-    // One gesture on one finger count: its action, Omarchy's default there
-    // with a star, or "In use" when a gesture of the user's own comes first.
-    // See Gestures.cell.
+    // One gesture on one finger count: its action, or "In use" when a gesture
+    // of the user's own comes first. See Gestures.cell.
     component GestureCell: Item {
         id: gestureCell
         property string slot: ""
-        readonly property var shown: gestureCell.slot ? settingsView.controller.gestureCell(gestureCell.slot) : ({ value: "off", omarchy: "", inUse: false })
+        readonly property var shown: gestureCell.slot ? settingsView.controller.gestureCell(gestureCell.slot) : ({ value: "off", inUse: false })
         readonly property bool taken: gestureCell.shown.inUse
         readonly property alias dropdown: cellDropdown
         Layout.fillWidth: true
@@ -827,7 +823,7 @@ Item {
             anchors.fill: parent
             visible: !gestureCell.taken
             value: gestureCell.shown.value
-            options: settingsView.gestureOptions(gestureCell.slot.slice(2) === "side", gestureCell.shown.omarchy)
+            options: settingsView.gestureOptions(gestureCell.slot)
             onChosen: function (value) { settingsView.controller.setSetting(Gestures.keyFor(gestureCell.slot), value); }
         }
 

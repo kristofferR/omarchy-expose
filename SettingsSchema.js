@@ -18,11 +18,26 @@ function cornerActionOptions() {
     ];
 }
 
+// What a trackpad gesture can do: a corner's actions, and Omarchy's own
+// default gestures, which any gesture can have (see Gestures.omarchyHomes).
+function gestureActionOptions() {
+    var options = cornerActionOptions();
+    var omarchy = options.map(function (option) { return option.group; }).indexOf("Omarchy");
+    options.splice.apply(options, [omarchy, 0].concat([
+        { label: "Agent console", value: "omarchy-console", group: "Omarchy" },
+        { label: "Omarchy menu", value: "omarchy-menu", group: "Omarchy" },
+        { label: "Fullscreen", value: "omarchy-fullscreen", group: "Omarchy" }
+    ]));
+    return options;
+}
+
 // What a swipe left and right can do.
 function sideActionOptions() {
     return [
-        { label: "Workspaces", value: "workspaces" },
-        { label: "Off", value: "off" }
+        { label: "Workspaces", value: "workspaces", group: "Exposé" },
+        { label: "Switch workspace", value: "omarchy-switch-workspace", group: "Omarchy" },
+        { label: "Move window", value: "omarchy-move-window", group: "Omarchy" },
+        { label: "Off", value: "off", group: "off" }
     ];
 }
 
@@ -121,14 +136,14 @@ var specs = {
     // What each trackpad gesture does, from the corners' actions; see
     // Gestures.js. Four fingers open Exposé as Mission Control and App Exposé
     // do on a Mac.
-    gesture3Up: { fallback: "off", options: cornerActionOptions() },
-    gesture4Up: { fallback: "all-windows", options: cornerActionOptions() },
-    gesture3Down: { fallback: "off", options: cornerActionOptions() },
-    gesture4Down: { fallback: "app-windows", options: cornerActionOptions() },
-    gesture3Pinch: { fallback: "off", options: cornerActionOptions() },
-    gesture4Pinch: { fallback: "off", options: cornerActionOptions() },
-    gesture3Spread: { fallback: "off", options: cornerActionOptions() },
-    gesture4Spread: { fallback: "off", options: cornerActionOptions() },
+    gesture3Up: { fallback: "off", options: gestureActionOptions() },
+    gesture4Up: { fallback: "all-windows", options: gestureActionOptions() },
+    gesture3Down: { fallback: "off", options: gestureActionOptions() },
+    gesture4Down: { fallback: "app-windows", options: gestureActionOptions() },
+    gesture3Pinch: { fallback: "off", options: gestureActionOptions() },
+    gesture4Pinch: { fallback: "off", options: gestureActionOptions() },
+    gesture3Spread: { fallback: "off", options: gestureActionOptions() },
+    gesture4Spread: { fallback: "off", options: gestureActionOptions() },
     // The swipe left and right, whose one action is Hyprland's swipe between
     // workspaces, at a percentage of Hyprland's speed.
     gesture3Side: { fallback: "off", options: sideActionOptions() },

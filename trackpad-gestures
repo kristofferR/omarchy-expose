@@ -11,13 +11,16 @@
 # comes first; failed is any other error, such as Hyprland not answering.
 #
 # "take" first removes Omarchy's default gesture on those fingers and that
-# direction, for a gesture chosen in Settings; the line then ends in
-# " omarchy". Every run starts by putting back what the last one took, so a
-# gesture no longer chosen is Omarchy's again. See omarchy-gestures.lua.
+# direction, for a cell with something else; the line then ends in
+# " omarchy". The mode "omarchy-<slot>" puts the gesture Omarchy defines on
+# that slot here instead, as on "omarchy-3-up". Every run starts by putting
+# back what the last one took and removing what it placed, so a cell that has
+# Omarchy's own gesture again gets it back. See omarchy-gestures.lua.
 #
 # The direction "side" is the swipe left and right: "on" sets up Hyprland's
 # workspace swipe on those fingers, at "speed" percent of Hyprland's own.
-# "pause:1" keeps Omarchy's three-finger swipe idle while Exposé is open.
+# "pause:1" keeps Omarchy's swipe between workspaces, from 3-side, idle while
+# Exposé is open wherever it is placed.
 set -uo pipefail
 
 # Hyprland loads the Lua files from its own working directory, so the paths are absolute.
@@ -51,7 +54,7 @@ for spec in "$@"; do
     percent=${BASH_REMATCH[1]}
   elif [[ $spec =~ ^pause:([01])$ ]]; then
     pause=${BASH_REMATCH[1]}
-  elif [[ $spec =~ ^[0-9]-[a-z]+:[0-9]:[a-z]+:(on|follow|probe)(:take)?$ ]]; then
+  elif [[ $spec =~ ^[0-9]-[a-z]+:[0-9]:[a-z]+:(on|follow|probe|omarchy-[0-9]-[a-z]+)(:take)?$ ]]; then
     specs+=("$spec")
   else
     echo "trackpad-gestures: invalid gesture $spec" >&2
@@ -66,28 +69,51 @@ for spec in "${specs[@]}"; do
 done
 run_omarchy "'begin'" >/dev/null
 
-declare -A took=()
-swipe_on_three=0
+declare -A took=() took_way=()
 for spec in "${specs[@]}"; do
   IFS=: read -r slot fingers direction mode taking <<<"$spec"
-  [[ $direction == side && $mode == on && $fingers == 3 ]] && swipe_on_three=1
   [[ -n $taking ]] || continue
   if [[ $direction == side ]]; then
-    take "$fingers" left && took[$slot]=1
-    take "$fingers" right && took[$slot]=1
+    for way in left right; do
+      take "$fingers" "$way" && took[$slot]=1 && took_way[$fingers-$way]=1
+    done
   else
     take "$fingers" "$direction" && took[$slot]=1
   fi
 done
-if ((pause && !swipe_on_three)); then
-  for direction in left right; do
-    take 3 "$direction" && run_omarchy "'pause', 3, '$direction'" >/dev/null
-  done
-fi
+
+# Prints on, taken, or failed for a run, and undoes the record of a placement
+# Hyprland refused.
+placed() {
+  local output
+  if output=$(run_omarchy "'place', $1, '$2', '$3', $4"); then
+    return 0
+  fi
+  run_omarchy "'unplace', $1, '$2'" >/dev/null
+  [[ $output == *"overshadowed by a previous gesture"* ]] && return 1
+  return 2
+}
 
 for spec in "${specs[@]}"; do
   IFS=: read -r slot fingers direction mode _ <<<"$spec"
-  if [[ $direction == side && $mode == on ]]; then
+  if [[ $mode == omarchy-* ]]; then
+    from=${mode#omarchy-}
+    paused=false
+    ((pause)) && [[ $from == 3-side ]] && paused=true
+    state=on
+    if [[ $direction == side ]]; then
+      for way in left right; do
+        # Back at home, only what was there to take: one the config removed
+        # stays removed.
+        [[ $from == "$slot" && -z ${took_way[$fingers-$way]:-} ]] && continue
+        placed "$fingers" "$way" "${from%-side}-$way" "$paused"
+        case $? in 1) state=taken ;; 2) [[ $state == on ]] && state=failed ;; esac
+      done
+    else
+      placed "$fingers" "$direction" "$from" "$paused"
+      case $? in 1) state=taken ;; 2) state=failed ;; esac
+    fi
+  elif [[ $direction == side && $mode == on ]]; then
     if output=$(run_omarchy "'swipe', $fingers, $percent / 100"); then
       state=on
     elif [[ $output == *"overshadowed by a previous gesture"* ]]; then

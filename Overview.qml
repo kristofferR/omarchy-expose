@@ -188,22 +188,16 @@ Item {
     // Trackpad gestures: what each slot does and its command (see Gestures.js),
     // and whether Hyprland let Exposé have it: "on", "free", "taken", or
     // "failed" when the helper could not tell.
+    // What a slot has stored, or Omarchy's gesture where Omarchy defines one,
+    // and Exposé's own default elsewhere; see Gestures.actionFor.
     readonly property var gestureActions: {
         var actions = {};
         Gestures.slots.forEach(function (slot) {
-            actions[slot] = SettingsSchema.read(root.pluginEntry, Gestures.keyFor(slot));
+            var key = Gestures.keyFor(slot);
+            var stored = root.pluginEntry && root.pluginEntry[key] !== undefined ? SettingsSchema.read(root.pluginEntry, key) : undefined;
+            actions[slot] = Gestures.actionFor(slot, stored, SettingsSchema.spec(key).fallback, root.omarchyGestures);
         });
         return actions;
-    }
-    // The slots someone chose an action for. Only those take the place of a
-    // default gesture of Omarchy's; Exposé's own defaults wait their turn.
-    readonly property var gestureChosen: {
-        var chosen = {};
-        Gestures.slots.forEach(function (slot) {
-            chosen[slot] = !!root.pluginEntry && root.pluginEntry[Gestures.keyFor(slot)] !== undefined
-                && root.gestureActions[slot] !== "off";
-        });
-        return chosen;
     }
     readonly property var gestureCommands: {
         var commands = {};
@@ -213,14 +207,11 @@ Item {
         return commands;
     }
     property var gestureStates: ({})
-    // The slots whose gesture took the place of Omarchy's, and the gestures
-    // Omarchy defines, as omarchy-gestures.lua names them.
-    property var gestureTookOmarchy: ({})
+    // The gestures Omarchy defines, as omarchy-gestures.lua names them.
     property var omarchyGestures: []
     // What the settings grid shows for a slot; see Gestures.cell.
     function gestureCell(slot) {
-        return Gestures.cell(slot, root.gestureActions[slot] || "off", root.gestureStates[slot] || "",
-            !!root.gestureTookOmarchy[slot], root.omarchyGestures);
+        return Gestures.cell(slot, root.gestureActions[slot] || "off", root.gestureStates[slot] || "");
     }
     // The swipe between workspaces that a swipe left and right sets up, at a
     // percentage of Hyprland's speed, and whether Omarchy's own three-finger
@@ -233,8 +224,9 @@ Item {
     // Nothing is registered while the settings are unreadable.
     readonly property var gestureHelperArguments: ["speed:" + root.workspaceSwipeSpeed, "pause:" + (pluginSettings.ready && root.pauseWorkspaceSwipes ? 1 : 0)]
         .concat(Gestures.slots.map(function (slot) {
-            var wanted = pluginSettings.ready && root.gestureActions[slot] !== "off";
-            return Gestures.helperArgument(slot, wanted ? root.gestureHelperMode(slot) : "probe", wanted && root.gestureChosen[slot]);
+            var action = pluginSettings.ready ? root.gestureActions[slot] : "off";
+            return Gestures.helperArgumentFor(slot, action, root.gestureHelperMode(slot), root.omarchyGestures,
+                pluginSettings.ready && root.pauseWorkspaceSwipes);
         }))
     readonly property string gestureRegistration: pluginSettings.ready ? "ready:" + root.gestureHelperArguments.join(",") : ""
 
@@ -269,9 +261,6 @@ Item {
                 var next = Object.assign({}, root.gestureStates);
                 next[fields[0]] = fields[1];
                 root.gestureStates = next;
-                var took = Object.assign({}, root.gestureTookOmarchy);
-                took[fields[0]] = fields[2] === "omarchy";
-                root.gestureTookOmarchy = took;
             }
         }
         onExited: {
@@ -291,6 +280,21 @@ Item {
         var settings = pluginSettings.ready ? Gestures.legacyWorkspaceGesture(root.pluginEntry, text) : null;
         for (var name in settings || {})
             root.updatePluginSetting(name, settings[name]);
+    }
+
+    // Before Omarchy's gestures could be chosen, Off on a gesture of Omarchy's
+    // meant Exposé leaving it alone. Now Off means off, so once, where Omarchy
+    // defines the gesture, a stored Off becomes Omarchy's own.
+    function migrateOmarchyGestureCells() {
+        var entry = root.pluginEntry;
+        if (!pluginSettings.ready || !entry || entry.gestureOmarchyCells !== undefined || root.omarchyGestures.length === 0)
+            return;
+        Gestures.slots.forEach(function (slot) {
+            var key = Gestures.keyFor(slot), home = Gestures.omarchyActionAt(slot);
+            if (home && entry[key] === "off" && Gestures.omarchyDefines(slot, root.omarchyGestures))
+                root.updatePluginSetting(key, home);
+        });
+        root.updatePluginSetting("gestureOmarchyCells", true);
     }
 
     function runGesture(slot) {
@@ -3097,6 +3101,7 @@ Item {
                 var defined = String(event.data).slice(Gestures.omarchyPrefix.length);
                 if (defined !== root.omarchyGestures.join(","))
                     root.omarchyGestures = defined ? defined.split(",") : [];
+                root.migrateOmarchyGestureCells();
             }
             if (event && event.name === "custom" && String(event.data).indexOf(Gestures.legacyPrefix) === 0)
                 root.adoptLegacyWorkspaceGesture(String(event.data).slice(Gestures.legacyPrefix.length));
@@ -3339,15 +3344,12 @@ Item {
         // Every gesture as JSON: { "4-up": { "action": "all-windows", "state": "on" }, ... },
         // where state is on, free (no action), taken (Hyprland gave it to
         // another gesture), failed (the check itself failed), or unknown
-        // before the first check. "omarchy" names Omarchy's default there:
-        // the one that runs, or the one Exposé's gesture took the place of.
+        // before the first check. An action of Omarchy's, as omarchy-menu, is
+        // one of its default gestures; see Gestures.omarchyHomes.
         function gestures(): string {
             var result = {};
             Gestures.slots.forEach(function (slot) {
-                var cell = root.gestureCell(slot);
                 result[slot] = { action: root.gestureActions[slot], state: root.gestureStates[slot] || "unknown" };
-                if (cell.omarchy)
-                    result[slot].omarchy = cell.omarchy;
             });
             return JSON.stringify(result);
         }

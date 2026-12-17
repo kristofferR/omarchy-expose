@@ -150,28 +150,43 @@ local function sync(state, slots, options)
   expect(evaluated(state, function() omarchy("begin") end), "ok", "putting back what the last run took")
   local sent = table.concat(state.dispatched, " | ")
 
-  local took, swipe_on_three = {}, false
+  local took, took_way = {}, {}
   for _, slot in ipairs(slots) do
-    local name, fingers, direction, mode, taking = table.unpack(slot)
-    if direction == "side" and mode == "on" and fingers == 3 then swipe_on_three = true end
+    local name, fingers, direction, _, taking = table.unpack(slot)
     if taking and direction == "side" then
-      local left, right = take(fingers, "left"), take(fingers, "right")
-      took[name] = left or right
+      took_way[fingers .. "-left"], took_way[fingers .. "-right"] = take(fingers, "left"), take(fingers, "right")
+      took[name] = took_way[fingers .. "-left"] or took_way[fingers .. "-right"]
     elseif taking then
       took[name] = take(fingers, direction)
     end
   end
-  if options.pause and not swipe_on_three then
-    for _, direction in ipairs({ "left", "right" }) do
-      if take(3, direction) then omarchy("pause", 3, direction) end
-    end
+
+  local function place(fingers, direction, from, paused)
+    local status = evaluated(state, function() omarchy("place", fingers, direction, from, paused) end)
+    if status ~= "ok" then omarchy("unplace", fingers, direction) end
+    return status
   end
 
   local printed = {}
   for _, slot in ipairs(slots) do
     local name, fingers, direction, mode = table.unpack(slot)
     local status
-    if direction == "side" and mode == "on" then
+    local from = mode:match("^omarchy%-(.+)$")
+    if from then
+      local paused = options.pause and from == "3-side" or false
+      status = "ok"
+      if direction == "side" then
+        for _, way in ipairs({ "left", "right" }) do
+          if from ~= name or took_way[fingers .. "-" .. way] then
+            local one = place(fingers, way, (from:gsub("side", way)), paused)
+            if one == "taken" then status = "taken" elseif one ~= "ok" and status == "ok" then status = one end
+          end
+        end
+      else
+        status = place(fingers, direction, from, paused)
+      end
+      status = status == "ok" and "on" or status
+    elseif direction == "side" and mode == "on" then
       status = evaluated(state, function() omarchy("swipe", fingers, options.speed or 1) end)
       if status == "taken" then omarchy("refused", fingers) end
       status = status == "ok" and "on" or status
@@ -440,7 +455,7 @@ scenario(true, function(state, omarchy)
 end)
 
 -- On three fingers it replaces Omarchy's swipe, which switches workspaces too,
--- and pausing that one has nothing left to pause.
+-- so the pause has nothing to pause.
 scenario(true, function(state, omarchy)
   local result = sync(state, slots({ ["3-side"] = { "on", true } }), { pause = true })
   expect(result["3-side"], "on omarchy", "the swipe in place of Omarchy's")
@@ -449,10 +464,12 @@ scenario(true, function(state, omarchy)
 end)
 
 -- Asked to pause, Omarchy's three-finger swipe does what Omarchy defined,
--- except behind Exposé and when the swipe is cancelled.
+-- except behind Exposé and when the swipe is cancelled. The overview asks by
+-- putting it back in its own place, paused.
+local paused_home = { ["3-side"] = { "omarchy-3-side", true } }
 scenario(true, function(state, omarchy)
-  local result = sync(state, slots(), { pause = true })
-  expect(result["3-side"], "taken", "the three-finger swipe is still Omarchy's to choose over")
+  local result = sync(state, slots(paused_home), { pause = true })
+  expect(result["3-side"], "on omarchy", "Omarchy's three-finger swipe, paused in its own place")
   check_omarchy(state, omarchy)
   state.expose("opened")
   expect(state.swipe(3, "left"), "nothing", "Omarchy's swipe with Exposé open")
@@ -462,7 +479,7 @@ scenario(true, function(state, omarchy)
   check_omarchy(state, omarchy)
   expect(state.swipe(3, "left", true), "nothing", "a swipe cancelled into a three-finger drag")
   expect(state.swipe(3, "right", true), "nothing", "a swipe cancelled into a three-finger drag")
-  sync(state, slots(), { pause = true })
+  sync(state, slots(paused_home), { pause = true })
   check_omarchy(state, omarchy)
   expect(#state.gestures, 8, "the same gestures after a second run")
   sync(state, slots())
@@ -476,7 +493,7 @@ scenario(true, function(state, omarchy)
   state.hl.gesture({ fingers = 3, direction = "down", action = "unset" })
   state.hl.gesture({ fingers = 4, direction = "left", action = "unset" })
   state.hl.gesture({ fingers = 3, direction = "right", action = "unset" })
-  local result = sync(state, slots({ ["3-down"] = { "on", true }, ["4-side"] = { "on", true } }), { pause = true })
+  local result = sync(state, slots({ ["3-down"] = { "on", true }, ["4-side"] = { "on", true }, ["3-side"] = paused_home["3-side"] }), { pause = true })
   expect(result["3-down"], "on", "three fingers down, with nothing taken")
   expect(result["4-side"], "on omarchy", "the swipe, in place of the half of the pair that was there")
   expect(state.swipe(3, "left"), omarchy["3-left"], "Omarchy's swipe left, paused")
@@ -488,6 +505,38 @@ scenario(true, function(state, omarchy)
   expect(state.swipe(4, "right"), omarchy["4-right"], "Omarchy's four fingers right")
   expect(state.swipe(3, "right"), "unmatched", "the swipe right the config removed")
   expect(#state.gestures, 5, "the gestures the config left, and Exposé's swipe up")
+end)
+
+-- Omarchy's gestures go anywhere: the console on four fingers up, the menu on
+-- a three-finger pinch, and its two swipes left and right swapped. Each home
+-- takes what is chosen there, and undoing it all brings Omarchy's back home.
+scenario(true, function(state, omarchy)
+  local result = sync(state, slots({
+    ["4-up"] = { "omarchy-3-up", false },
+    ["3-up"] = { "follow", true },
+    ["3-pinch"] = { "omarchy-3-down", false },
+    ["3-down"] = { "probe", true },
+    ["3-side"] = { "omarchy-4-side", true },
+    ["4-side"] = { "omarchy-3-side", true },
+  }), { pause = true })
+  expect(printed(result), "3-down=free omarchy 3-pinch=on 3-side=on omarchy 3-spread=free 3-up=on omarchy 4-down=taken 4-pinch=free 4-side=on omarchy 4-spread=free 4-up=on",
+    "what the helper prints")
+  expect(state.swipe(4, "up"), omarchy["3-up"], "the console on four fingers up")
+  expect(state.swipe(3, "up"), event("3-up"), "Exposé's gesture in the console's place")
+  expect(state.swipe(3, "pinchout"), omarchy["3-down"], "the menu on a three-finger pinch")
+  expect(state.swipe(3, "down"), "unmatched", "three fingers down, turned off")
+  expect(state.swipe(3, "left"), omarchy["4-left"], "the window move on three fingers")
+  expect(state.swipe(4, "right"), omarchy["3-right"], "the workspace switch on four fingers")
+  state.expose("opened")
+  expect(state.swipe(4, "right"), "nothing", "the workspace switch, paused wherever it is")
+  expect(state.swipe(3, "left"), omarchy["4-left"], "the window move is not paused")
+  state.expose("closed")
+  expect(state.swipe(4, "left", true), "nothing", "a cancelled swipe on the moved workspace switch")
+
+  sync(state, slots())
+  check_omarchy(state, omarchy)
+  expect(state.swipe(3, "pinchout"), "unmatched", "nothing left on the pinch")
+  expect(#state.gestures, 8, "Omarchy's gestures and Exposé's swipe up")
 end)
 
 -- The overview says it opened or closed through the hook, with its surface
@@ -516,13 +565,13 @@ end, 0, 2)
 
 if file then
   scenario(true, function(state, omarchy)
-    sync(state, slots(), { pause = true })
+    sync(state, slots(paused_home), { pause = true })
     _G.__omarchy_expose_set_open(true)
     expect(state.swipe(3, "left"), "nothing", "Omarchy's paused swipe while Exposé is open")
     _G.__omarchy_expose_set_open(false)
     expect(state.swipe(3, "left"), omarchy["3-left"], "Omarchy's paused swipe after Exposé closed")
     _G.__omarchy_expose_set_open(true)
-    sync(state, slots(), { pause = true })
+    sync(state, slots(paused_home), { pause = true })
     expect(state.swipe(3, "left"), "nothing", "a run while open keeps it paused")
   end, 0, 1)
 end

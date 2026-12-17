@@ -1,12 +1,13 @@
--- Omarchy's default gestures that a gesture of Exposé's takes the place of,
+-- Omarchy's default gestures as Settings → Corners & gestures arranges them,
 -- and the swipe between workspaces.
 --
 -- Hyprland runs the first gesture that matches, and Omarchy's come first
--- (default/hypr/gestures.lua), so one of Exposé's on the same fingers and
--- direction needs Omarchy's out of the way. That happens only for a gesture
--- chosen in Settings → Corners & gestures, and Omarchy's goes back, as its own
--- file defines it, when the choice is undone. A config reload starts from the
--- config's own gestures again.
+-- (default/hypr/gestures.lua), so anything else on the same fingers and
+-- direction needs Omarchy's out of the way. That happens only where a cell has
+-- something other than Omarchy's own gesture, and Omarchy's goes back, as its
+-- own file defines it, when the cell has it again. Any of Omarchy's gestures
+-- can also be placed on other fingers or another direction. A config reload
+-- starts from the config's own gestures again.
 --
 -- Hyprland tells only hyprctl whether a gesture was there to remove, never
 -- this file. So the trackpad-gestures helper runs it one step at a time with
@@ -18,8 +19,11 @@
 --   dofile(path)("take", 3, "down")    removes Omarchy's gesture there; an
 --                                      error when it defines none
 --   dofile(path)("untake", 3, "down")  there was none, so none goes back
---   dofile(path)("pause", 3, "left")   a taken gesture again, idle while
---                                      Exposé is open
+--   dofile(path)("place", 4, "up", "3-up", false)
+--                                      Omarchy's gesture from 3-up on four
+--                                      fingers up; with true, a function
+--                                      gesture idles while Exposé is open
+--   dofile(path)("unplace", 4, "up")   Hyprland did not take that one
 --   dofile(path)("swipe", 4, 0.5)      Hyprland's workspace swipe, which
 --                                      follows the fingers, at that speed and
 --                                      idle while Exposé is open
@@ -30,6 +34,7 @@
 -- input.lua has an older Exposé line (see workspace-gesture.lua),
 -- "expose.window-overview:legacy-workspace-gesture:<1|0>", 1 where Omarchy
 -- has gestures.
+--
 -- Exposé keeps its overview surface mapped under its own namespace, ready to
 -- open, and tells this file when the overview opens or closes through the
 -- __omarchy_expose_set_open hook. A shell that exits without saying so unmaps
@@ -56,7 +61,7 @@ local function omarchy_gestures()
   return specs
 end
 
-return function(step, fingers, second)
+return function(step, fingers, second, from, paused)
   -- One per Lua state, so a run undoes the last rather than piling onto it.
   local state = _G.expose_gestures
   if not state then
@@ -64,7 +69,7 @@ return function(step, fingers, second)
       layers = #hl.get_layers({ namespace = NAMESPACE }),
       surfaces = #hl.get_layers({ namespace = SURFACE_NAMESPACE }),
       open = false,
-      omarchy = omarchy_gestures(), taken = {}, paused = {}, swipes = {},
+      omarchy = omarchy_gestures(), taken = {}, placed = {}, swipes = {},
     }
     _G.expose_gestures = state
 
@@ -120,11 +125,9 @@ return function(step, fingers, second)
     for _, swipe in pairs(state.swipes) do
       hl.gesture({ fingers = swipe.fingers, direction = "horizontal", scale = swipe.scale, action = "unset" })
     end
-    for paused, spec in pairs(state.taken) do
-      if state.paused[paused] then hl.gesture({ fingers = spec.fingers, direction = spec.direction, action = "unset" }) end
-      hl.gesture(spec)
-    end
-    state.taken, state.paused, state.swipes = {}, {}, {}
+    for _, spec in pairs(state.placed) do hl.gesture(removal(spec)) end
+    for _, spec in pairs(state.taken) do hl.gesture(spec) end
+    state.taken, state.placed, state.swipes = {}, {}, {}
 
     local defined = {}
     for name in pairs(state.omarchy) do table.insert(defined, name) end
@@ -140,25 +143,29 @@ return function(step, fingers, second)
     state.taken[key] = spec
   elseif step == "untake" then
     state.taken[key] = nil
-  elseif step == "pause" then
-    -- What Omarchy's gesture does, except while Exposé is open, and except
-    -- when libinput cancels the swipe: with three-finger drag on, a drag
-    -- starts out as a swipe that is cancelled, and a plain function would run
-    -- for it all the same. Only a function can be held back.
-    local spec = state.taken[key]
-    if not spec then return end
-    if type(spec.action) ~= "function" then
-      hl.gesture(spec)
-      state.taken[key] = nil
-      return
+  elseif step == "place" then
+    -- Omarchy's gesture as its file defines it, on other fingers or another
+    -- way. Paused, a function idles while Exposé is open, and when libinput
+    -- cancels the swipe: with three-finger drag on, a drag starts out as a
+    -- swipe that is cancelled, and a plain function would run for it all the
+    -- same.
+    local spec = state.omarchy[from]
+    if not spec then error("Omarchy defines no gesture on " .. tostring(from)) end
+    local copy = {}
+    for field, value in pairs(spec) do copy[field] = value end
+    copy.fingers, copy.direction = fingers, second
+    if paused and type(spec.action) == "function" then
+      copy.action = {
+        finish = function(event)
+          if event.cancelled or expose_open() then return end
+          spec.action()
+        end,
+      }
     end
-    state.paused[key] = true
-    hl.gesture({ fingers = spec.fingers, direction = spec.direction, action = {
-      finish = function(event)
-        if event.cancelled or expose_open() then return end
-        spec.action()
-      end,
-    } })
+    hl.gesture(copy)
+    state.placed[key] = copy
+  elseif step == "unplace" then
+    state.placed[key] = nil
   elseif step == "swipe" then
     state.swipes[fingers] = { fingers = fingers, scale = second }
     state.register(state.swipes[fingers])

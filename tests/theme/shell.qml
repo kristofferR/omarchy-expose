@@ -35,15 +35,15 @@ ShellRoot {
         property bool hotCornerIgnoreFullscreen: false
         // Three-finger swipe up is taken, and four-finger pinch runs a command.
         // Omarchy's gestures are loaded: its console, menu and three-finger
-        // swipe run, four fingers down and to the sides are Exposé's in their
-        // place, and a gesture of the user's own is on three-finger pinch.
-        property var gestureActions: ({"3-up": "off", "4-up": "all-windows", "3-down": "off", "4-down": "app-windows", "3-side": "off", "4-side": "workspaces", "3-pinch": "off", "4-pinch": "command", "3-spread": "off", "4-spread": "desktop"})
+        // swipe run at home, four fingers down and to the sides are Exposé's
+        // in their place, the menu is on three-finger spread too, and a
+        // gesture of the user's own is on three-finger pinch.
+        property var gestureActions: ({"3-up": "omarchy-console", "4-up": "all-windows", "3-down": "omarchy-menu", "4-down": "app-windows", "3-side": "omarchy-switch-workspace", "4-side": "workspaces", "3-pinch": "off", "4-pinch": "command", "3-spread": "omarchy-menu", "4-spread": "desktop"})
         property var gestureCommands: ({"4-pinch": "omarchy-launch-browser"})
-        property var gestureStates: ({"3-up": "taken", "4-up": "on", "3-down": "taken", "4-down": "on", "3-side": "taken", "4-side": "on", "3-pinch": "taken", "4-pinch": "on", "3-spread": "free", "4-spread": "on"})
-        property var gestureTookOmarchy: ({"4-down": true, "4-side": true})
+        property var gestureStates: ({"3-up": "taken", "4-up": "on", "3-down": "taken", "4-down": "on", "3-side": "taken", "4-side": "on", "3-pinch": "taken", "4-pinch": "on", "3-spread": "on", "4-spread": "on"})
         property var omarchyGestures: ["3-down", "3-left", "3-right", "3-up", "4-down", "4-left", "4-right"]
         function gestureCell(slot) {
-            return Gestures.cell(slot, gestureActions[slot] || "off", gestureStates[slot] || "", !!gestureTookOmarchy[slot], omarchyGestures);
+            return Gestures.cell(slot, gestureActions[slot] || "off", gestureStates[slot] || "");
         }
         property var hotCornerActions: ({"top-left": "all-windows", "top-right": "command", "bottom-left": "app-windows", "bottom-right": "desktop"})
         property var hotCornerCommands: ({"top-left": "", "top-right": "omarchy-launch-browser", "bottom-left": "", "bottom-right": ""})

@@ -56,30 +56,56 @@ TestCase {
         compare(Schema.read(null, "pauseWorkspaceSwipes"), false);
     }
 
-    // What a cell of the settings grid shows: Omarchy's default while it
-    // runs, the chosen action once Exposé's has its place, and "In use" only
-    // for a gesture of the user's own.
-    function test_cellsShowOmarchysDefaults() {
+    // A cell has what is stored for it, or Omarchy's gesture where Omarchy
+    // defines one, and Exposé's own default elsewhere.
+    function test_cellsDefaultToOmarchysGestures() {
         var omarchy = ["3-down", "3-left", "3-right", "3-up", "4-down", "4-left", "4-right"];
-        compare(Gestures.cell("3-down", "off", "taken", false, omarchy), { value: "off", omarchy: "menu", inUse: false });
-        compare(Gestures.cell("3-up", "off", "taken", false, omarchy), { value: "off", omarchy: "console", inUse: false });
-        compare(Gestures.cell("3-side", "off", "taken", false, omarchy), { value: "off", omarchy: "switchWorkspace", inUse: false });
-        // Exposé's default on four fingers down waits behind Omarchy's fullscreen.
-        compare(Gestures.cell("4-down", "app-windows", "taken", false, omarchy), { value: "off", omarchy: "fullscreen", inUse: false });
-        // Chosen, it takes its place, and Off would mean fullscreen again.
-        compare(Gestures.cell("4-down", "app-windows", "on", true, omarchy), { value: "app-windows", omarchy: "fullscreen", inUse: false });
-        compare(Gestures.cell("4-side", "workspaces", "on", true, omarchy), { value: "workspaces", omarchy: "moveWindow", inUse: false });
-        compare(Gestures.cell("4-up", "all-windows", "on", false, omarchy), { value: "all-windows", omarchy: "", inUse: false });
-        // Omarchy's gesture there, but the config had removed it: Off is off.
-        compare(Gestures.cell("3-down", "off", "free", false, omarchy), { value: "off", omarchy: "", inUse: false });
-        compare(Gestures.cell("3-down", "all-windows", "on", false, omarchy), { value: "all-windows", omarchy: "", inUse: false });
-        // A gesture of the user's own.
-        compare(Gestures.cell("4-up", "all-windows", "taken", false, omarchy), { value: "all-windows", omarchy: "", inUse: true });
-        compare(Gestures.cell("3-pinch", "off", "taken", false, omarchy), { value: "off", omarchy: "", inUse: true });
-        compare(Gestures.cell("3-down", "all-windows", "taken", true, omarchy), { value: "all-windows", omarchy: "", inUse: true });
-        compare(Gestures.cell("3-down", "off", "taken", false, []), { value: "off", omarchy: "", inUse: true });
-        // A default of Omarchy's this list has no name for.
-        compare(Gestures.cell("4-up", "off", "taken", false, ["4-up"]), { value: "off", omarchy: "other", inUse: false });
+        compare(Gestures.actionFor("3-up", undefined, "off", omarchy), "omarchy-console");
+        compare(Gestures.actionFor("4-down", undefined, "app-windows", omarchy), "omarchy-fullscreen");
+        compare(Gestures.actionFor("4-side", undefined, "off", omarchy), "omarchy-move-window");
+        compare(Gestures.actionFor("4-up", undefined, "all-windows", omarchy), "all-windows");
+        compare(Gestures.actionFor("4-down", undefined, "app-windows", []), "app-windows");
+        compare(Gestures.actionFor("4-down", "off", "app-windows", omarchy), "off");
+        compare(Gestures.actionFor("3-down", undefined, "off", ["3-up"]), "off");
+    }
+
+    // What the helper is asked for: nothing at Omarchy's own gesture's home,
+    // a take for anything else there, and a placement for one moved away.
+    function test_helperArgumentsPlaceOmarchysGestures() {
+        var omarchy = ["3-down", "3-left", "3-right", "3-up", "4-down", "4-left", "4-right"];
+        compare(Gestures.helperArgumentFor("3-up", "omarchy-console", "on", omarchy, false), "3-up:3:up:probe");
+        compare(Gestures.helperArgumentFor("3-up", "all-windows", "follow", omarchy, false), "3-up:3:up:follow:take");
+        compare(Gestures.helperArgumentFor("3-down", "off", "on", omarchy, false), "3-down:3:down:probe:take");
+        compare(Gestures.helperArgumentFor("4-up", "omarchy-console", "on", omarchy, false), "4-up:4:up:omarchy-3-up");
+        compare(Gestures.helperArgumentFor("3-pinch", "omarchy-menu", "on", omarchy, false), "3-pinch:3:pinchout:omarchy-3-down");
+        compare(Gestures.helperArgumentFor("4-side", "omarchy-switch-workspace", "on", omarchy, false), "4-side:4:side:omarchy-3-side:take");
+        compare(Gestures.helperArgumentFor("3-side", "omarchy-switch-workspace", "on", omarchy, false), "3-side:3:side:probe");
+        compare(Gestures.helperArgumentFor("3-side", "omarchy-switch-workspace", "on", omarchy, true), "3-side:3:side:omarchy-3-side:take");
+        compare(Gestures.helperArgumentFor("4-side", "workspaces", "on", omarchy, true), "4-side:4:side:on:take");
+        compare(Gestures.helperArgumentFor("4-up", "all-windows", "follow", [], false), "4-up:4:up:follow");
+        compare(Gestures.helperArgumentFor("4-pinch", "off", "on", omarchy, false), "4-pinch:4:pinchout:probe");
+    }
+
+    function test_actionsFitTheirRow() {
+        verify(Gestures.fitsSlot("4-up", "omarchy-console"));
+        verify(Gestures.fitsSlot("3-pinch", "omarchy-fullscreen"));
+        verify(!Gestures.fitsSlot("4-up", "omarchy-move-window"));
+        verify(Gestures.fitsSlot("4-side", "omarchy-switch-workspace"));
+        verify(!Gestures.fitsSlot("4-side", "omarchy-menu"));
+        verify(!Gestures.fitsSlot("4-side", "all-windows"));
+        verify(Gestures.fitsSlot("3-side", "workspaces"));
+        verify(!Gestures.fitsSlot("3-up", "workspaces"));
+        compare(Schema.normalize("gesture4Up", "omarchy-console", "all-windows"), "omarchy-console");
+        compare(Schema.normalize("gesture4Side", "omarchy-switch-workspace", "off"), "omarchy-switch-workspace");
+    }
+
+    // "In use" is for a gesture of the user's own, never for Omarchy's own
+    // gesture at its home.
+    function test_cellsShowInUseOnlyForTheUsersGestures() {
+        compare(Gestures.cell("3-up", "omarchy-console", "taken"), { value: "omarchy-console", inUse: false });
+        compare(Gestures.cell("3-up", "all-windows", "on"), { value: "all-windows", inUse: false });
+        compare(Gestures.cell("4-up", "all-windows", "taken"), { value: "all-windows", inUse: true });
+        compare(Gestures.cell("4-up", "omarchy-console", "taken"), { value: "omarchy-console", inUse: true });
     }
 
     function test_updateAndEndEventsParse() {

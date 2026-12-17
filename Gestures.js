@@ -81,7 +81,8 @@ function commandFor(entry, slot) {
 }
 
 // One trackpad-gestures argument: "<slot>:<fingers>:<direction>:<mode>", and
-// ":take" for a gesture that takes the place of Omarchy's.
+// ":take" for a gesture that takes the place of Omarchy's; see
+// helperArgumentFor.
 function helperArgument(slot, mode, take) {
     var p = parts(slot);
     return [slot, p.fingers, p.kind.direction, mode].concat(take ? ["take"] : []).join(":");
@@ -97,31 +98,74 @@ function omarchyKeys(slot) {
     return p.kind.name === "up" || p.kind.name === "down" ? [p.fingers + "-" + p.kind.name] : [];
 }
 
-// What Omarchy's default gesture on a slot is called in the settings, by the
-// end of its translation key, or "other" for one this list does not know.
-var omarchyDefaults = {
-    "3-up": "console",
-    "3-down": "menu",
-    "4-down": "fullscreen",
-    "3-side": "switchWorkspace",
-    "4-side": "moveWindow"
+// Omarchy's default gestures as actions any cell can have, by the slot Omarchy
+// puts each on. Choosing one elsewhere runs Omarchy's own gesture there; its
+// home cell then has whatever is chosen for it instead.
+var omarchyHomes = {
+    "omarchy-console": "3-up",
+    "omarchy-menu": "3-down",
+    "omarchy-fullscreen": "4-down",
+    "omarchy-switch-workspace": "3-side",
+    "omarchy-move-window": "4-side"
 };
 
-// What a cell of the settings grid shows for a slot, given the action stored
-// or defaulted for it, what the helper last printed (its state, and whether
-// it took Omarchy's gesture), and the gestures Omarchy defines:
-//
-//   value    the action to show as chosen. "off" while Omarchy's gesture runs,
-//            which a default of Exposé's does not take the place of.
-//   omarchy  Omarchy's default there, as omarchyDefaults names it, or "" when
-//            "off" leaves nothing: choosing "off" then means that default.
-//   inUse    a gesture of the user's own is in the way.
-function cell(slot, action, state, took, defined) {
-    var theirs = omarchyKeys(slot).some(function (key) { return (defined || []).indexOf(key) !== -1; });
-    var name = theirs ? (omarchyDefaults[slot] || "other") : "";
-    if (state === "taken")
-        return theirs && !took ? { value: "off", omarchy: name, inUse: false } : { value: action, omarchy: "", inUse: true };
-    return { value: action, omarchy: took ? name : "", inUse: false };
+function isOmarchyAction(action) { return Object.prototype.hasOwnProperty.call(omarchyHomes, action); }
+
+// The Omarchy action whose home is a slot, or "".
+function omarchyActionAt(slot) {
+    for (var action in omarchyHomes)
+        if (omarchyHomes[action] === slot)
+            return action;
+    return "";
+}
+
+// Whether Omarchy defines the gestures of a slot, given the list it sends.
+function omarchyDefines(slot, defined) {
+    var keys = omarchyKeys(slot);
+    return keys.length > 0 && keys.every(function (key) { return (defined || []).indexOf(key) !== -1; });
+}
+
+// Whether an action can go on a slot: Omarchy's swipes left and right only on
+// a swipe left and right, its other gestures and Exposé's actions only off it.
+function fitsSlot(slot, action) {
+    var side = parts(slot).kind.name === "side";
+    if (isOmarchyAction(action))
+        return (omarchyHomes[action].slice(2) === "side") === side;
+    return side ? action === "workspaces" || action === "off" : action !== "workspaces";
+}
+
+// The action a slot has: the one stored for it, or else, where Omarchy
+// defines a gesture, Omarchy's, and Exposé's own default elsewhere.
+function actionFor(slot, stored, fallback, defined) {
+    if (stored !== undefined)
+        return stored;
+    var home = omarchyActionAt(slot);
+    return home && omarchyDefines(slot, defined) ? home : fallback;
+}
+
+// One trackpad-gestures argument for a slot with an action:
+// "<slot>:<fingers>:<direction>:<mode>", and ":take" when Omarchy's gesture
+// there has to make way, which it does for anything but its own. The mode is
+// "omarchy-<slot>" for an Omarchy action placed away from home, and "probe"
+// for one at home, where Omarchy's own runs, unless `pause` moves it aside to
+// put back a paused one.
+function helperArgumentFor(slot, action, mode, defined, pause) {
+    var home = omarchyActionAt(slot);
+    var theirs = home !== "" && omarchyDefines(slot, defined);
+    var paused = pause && action === "omarchy-switch-workspace";
+    if (isOmarchyAction(action)) {
+        if (action === home && !paused)
+            return helperArgument(slot, "probe", false);
+        return helperArgument(slot, "omarchy-" + omarchyHomes[action], theirs);
+    }
+    return helperArgument(slot, action === "off" ? "probe" : mode, theirs);
+}
+
+// What a cell of the settings grid shows for a slot: its action, and whether
+// a gesture of the user's own is in the way of it.
+function cell(slot, action, state) {
+    var atHome = isOmarchyAction(action) && omarchyHomes[action] === slot;
+    return { value: action, inUse: state === "taken" && !atHome };
 }
 
 // While Exposé opens or closes, a gesture that does it follows the fingers,

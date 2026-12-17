@@ -29,7 +29,8 @@ an Omarchy without drawn icons are left to the icon theme.
 as the `trackpad-gestures` helper does, after the installed Omarchy's default
 gestures and without them. It checks that with nothing chosen Exposé takes
 nothing, so a default of its own waits behind a gesture of Omarchy's; that a
-chosen gesture takes the place of Omarchy's on its fingers and only that one;
+chosen gesture takes the place of Omarchy's on its fingers and only that one,
+that Omarchy's gestures run as Omarchy defines them wherever they are placed;
 and that undoing the choice puts back what Omarchy's own file defines, never a
 gesture the config had already removed. The swipe between workspaces rests
 while Exposé is open, and so does Omarchy's own once asked to, which then also
