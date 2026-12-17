@@ -344,6 +344,30 @@ ShellRoot {
         require(card.glideTextureSize.width === latchedGlideW && card.effectiveGlideTextureSize.width === latchedGlideW,
             "settled Glide card retains latched pixel size for close");
         savedCardRect = card.packedRect;
+        var frame = card.captureItem.parent;
+        require(Math.abs(frame.width - Math.round(frame.width)) > 0.01
+            || Math.abs(frame.height - Math.round(frame.height)) > 0.01,
+            "previewFrame has a fractional dimension for capture alignment check");
+        var modes = ["mirrored", "all-monitors"];
+        for (var m = 0; m < modes.length; m++) {
+            controller.multiMonitorMode = modes[m];
+            var tl = card.captureItem.mapToItem(frame, 0, 0);
+            var br = card.captureItem.mapToItem(frame, card.captureItem.width, card.captureItem.height);
+            require(Math.abs(tl.x) < 0.001 && Math.abs(tl.y) < 0.001
+                && Math.abs(br.x - frame.width) < 0.001 && Math.abs(br.y - frame.height) < 0.001,
+                "capture fills fractional previewFrame exactly in " + modes[m] + " mode");
+        }
+        controller.multiMonitorMode = "mirrored";
+        controller.opened = false;
+        controller.motionSettled = false;
+        card.glideStart = { x: 0, y: 0, width: 1200, height: 800 };
+        controller.motionProgress = 0.0005;
+        require(!card.glideHidden && card.opacity === 1, "closing Glide card stays visible until progress reaches 0");
+        controller.motionProgress = 0;
+        require(card.glideHidden && card.opacity === 0, "closing Glide card hides once progress reaches 0");
+        controller.opened = true;
+        controller.motionProgress = 1;
+        controller.motionSettled = true;
         card.packedRect = Qt.rect(0, 0, 1600, 1000);
     }
     function checkGlideCard() {

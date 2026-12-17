@@ -288,9 +288,11 @@ Ui.BorderSurface {
         card.modelData === card.controller.glideLandingTop, Boolean(card.glideStart))
     // On the desktop end the previews are only stand-ins for their windows:
     // hidden before the overview opens and once a closing has landed (the
-    // overlay can stay a moment longer, while the windows may change).
+    // overlay can stay a moment longer, while the windows may change). Hide
+    // only at 0: the ease-out spends its last ~35 ms on the final 0.1% of the
+    // flight, which is still several pixels on a wide display.
     readonly property bool glideHidden: card.controller.glideMotion && !card.controller.opened
-        && card.controller.motionProgress <= 0.001
+        && card.controller.motionProgress <= 0
 
     transform: [
         Scale {
@@ -511,12 +513,17 @@ Ui.BorderSurface {
 
                 Item {
                     id: captureLayer
-                    anchors.centerIn: parent
+                    // Anchor at TopLeft instead of anchors.centerIn: Qt Quick's
+                    // center anchors round fractional sizes to integer pixels,
+                    // which Glide magnifies into a visible handoff shift.
+                    x: 0
+                    y: 0
                     // Four displays can exhaust the display GPU when every
                     // screencopy also keeps a double-resolution layer.
                     readonly property bool doubleResolution: card.controller.multiMonitorMode !== "all-monitors"
                     width: parent.width * (doubleResolution ? 2 : 1)
                     height: parent.height * (doubleResolution ? 2 : 1)
+                    transformOrigin: Item.TopLeft
                     scale: doubleResolution ? 0.5 : 1
                     layer.enabled: doubleResolution
                     layer.smooth: true
