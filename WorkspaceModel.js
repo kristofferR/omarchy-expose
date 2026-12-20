@@ -29,6 +29,33 @@ function placeholder(id, monitorName) {
     return { id: id, name: String(id), monitor: { name: String(monitorName || "") }, placeholder: true };
 }
 
+// The first `minimum` slots of a display's block as placeholders, so the strip
+// always shows them, as the bar does, whether or not Hyprland has them yet.
+// Ones that exist are dropped by withPlaceholders. `cache` keeps one object per
+// display and id, so the strip keeps their thumbnails across updates.
+function minimumPlaceholders(minimum, block, monitorName, cache) {
+    var count = Math.max(0, Math.min(SLOTS, Math.floor(Number(minimum) || 0)));
+    var name = String(monitorName || "");
+    var result = [];
+    for (var slot = 1; slot <= count; slot++) {
+        var id = slotId(block, slot);
+        var key = name + ":" + id;
+        if (!cache[key])
+            cache[key] = placeholder(id, name);
+        result.push(cache[key]);
+    }
+    return result;
+}
+
+// How near a dragged card's pointer is to the strip above the grid: 0 at
+// `range` or more below the strip's bottom edge, rising smoothly to 1 at the
+// edge and over the strip.
+function stripApproach(pointerY, stripBottom, range) {
+    var span = Math.max(1, Number(range) || 0);
+    var t = Math.max(0, Math.min(1, 1 - (Number(pointerY) - Number(stripBottom)) / span));
+    return t * t * (3 - 2 * t);
+}
+
 // The strip's workspaces with the added ones that do not exist yet, in id
 // order. The same objects come back each time, so thumbnails are kept.
 function withPlaceholders(workspaces, added, monitorName) {
@@ -36,8 +63,10 @@ function withPlaceholders(workspaces, added, monitorName) {
     var ids = workspaces.map(function (workspace) { return Number(workspace.id); });
     for (var index = 0; index < added.length; index++) {
         var extra = added[index];
-        if (extra.monitor.name === String(monitorName || "") && ids.indexOf(Number(extra.id)) === -1)
+        if (extra.monitor.name === String(monitorName || "") && ids.indexOf(Number(extra.id)) === -1) {
             result.push(extra);
+            ids.push(Number(extra.id));
+        }
     }
     return result.sort(function (left, right) { return Number(left.id) - Number(right.id); });
 }

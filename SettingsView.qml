@@ -1233,7 +1233,7 @@ Item {
             [backgroundModeChoices, backgroundBlurSlider, backgroundDimSlider, bottomTextToggle],
             [livePreviewsToggle, selectionStyleChoices, previewPlacementChoices, movePointerToggle, minimizeFloatingToggle, closeButtonToggle, closeButtonSideChoices, reorderWindowsToggle],
             [windowFooterChoices, workspaceLabelStyleChoices],
-            [initialWorkspaceScopeChoices, displayModeChoicesControl, specialWorkspacesToggle, workspaceStripToggle, workspaceDragToggle, workspaceStripIconsToggle],
+            [initialWorkspaceScopeChoices, displayModeChoicesControl, specialWorkspacesToggle, workspaceStripToggle, workspaceDragToggle, workspaceStripIconsToggle, workspaceStripMinimumSlider],
             [hotCornerToggle, hotCornerTopLeftAction, hotCornerTopLeftCommand, hotCornerTopRightAction, hotCornerTopRightCommand, hotCornerBottomLeftAction, hotCornerBottomLeftCommand, hotCornerBottomRightAction, hotCornerBottomRightCommand, hotCornerAllDisplaysToggle, hotCornerIgnoreFullscreenToggle, hotCornerDelaySlider].concat(settingsView.gestureFocusItems(), [pauseWorkspaceSwipesToggle, workspaceSwipeSpeedSlider]),
             [motionAnimateButton, animationStyleChoices, animationSameSpeedToggle, slideDirectionChoices, slideDirectionInChoices, slideDirectionOutChoices, animationSpeedSlider, animationInSlider, animationOutSlider, gestureFollowsFingersToggle]
         ];
@@ -1795,6 +1795,21 @@ Item {
                                 id: workspaceStripIconsToggle
                                 checked: settingsView.controller.workspaceStripIcons
                                 onToggled: function (checked) { settingsView.controller.setSetting("workspaceStripIcons", checked); }
+                            }
+                        }
+
+                        SettingRow {
+                            label: settingsView.tr("settings.alwaysShowWorkspaces")
+                            description: settingsView.tr("settings.alwaysShowWorkspaces.description")
+                            enabled: settingsView.controller.workspaceStrip
+
+                            SettingSlider {
+                                id: workspaceStripMinimumSlider
+                                Layout.fillWidth: true
+                                from: SettingsSchema.spec("workspaceStripMinimum").min
+                                to: SettingsSchema.spec("workspaceStripMinimum").max
+                                value: settingsView.controller.workspaceStripMinimum
+                                onCommitted: function (value) { settingsView.controller.setSetting("workspaceStripMinimum", value); }
                             }
                         }
                     }

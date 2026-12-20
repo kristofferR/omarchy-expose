@@ -67,6 +67,7 @@ ShellRoot {
         property bool workspaceStrip: false
         property bool workspaceDrag: true
         property bool workspaceStripIcons: false
+        property int workspaceStripMinimum: 0
         property bool reorderWindows: true
         property bool separateTiming: false
         property string previewPlacement: "in-place"

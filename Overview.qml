@@ -449,6 +449,7 @@ Item {
     readonly property bool workspaceDrag: SettingsSchema.read(root.pluginEntry, "workspaceDrag")
     readonly property bool dragToWorkspaces: root.workspaceStrip && root.workspaceDrag
     readonly property bool workspaceStripIcons: SettingsSchema.read(root.pluginEntry, "workspaceStripIcons")
+    readonly property int workspaceStripMinimum: SettingsSchema.read(root.pluginEntry, "workspaceStripMinimum")
     readonly property bool reorderWindows: SettingsSchema.read(root.pluginEntry, "reorderWindows")
     // Turning reordering off goes back to the desktop's order.
     onReorderWindowsChanged: {
@@ -514,6 +515,8 @@ Item {
     readonly property var allWorkspaces: Hyprland.workspaces ? Hyprland.workspaces.values : []
     // Workspaces added with + that have no window yet; see WorkspaceModel.placeholder.
     property var addedWorkspaces: []
+    // The placeholders for always-shown slots; see WorkspaceModel.minimumPlaceholders.
+    property var minimumWorkspaceCache: ({})
     // Omarchy's record of which block of ten workspace ids each monitor owns.
     property string workspaceBlocks: ""
     property bool previewSlowMotion: false
@@ -2099,7 +2102,13 @@ Item {
 
     function stripWorkspacesForScreen(screenName) {
         return WorkspaceModel.withPlaceholders(WorkspaceModel.stripWorkspaces(root.allWorkspaces, screenName),
-            root.addedWorkspaces, screenName);
+            root.minimumWorkspacesForScreen(screenName).concat(root.addedWorkspaces), screenName);
+    }
+
+    // The slots the strip always shows on a display, as placeholders.
+    function minimumWorkspacesForScreen(screenName) {
+        return WorkspaceModel.minimumPlaceholders(root.workspaceStripMinimum, root.blockForScreen(screenName),
+            screenName, root.minimumWorkspaceCache);
     }
 
     // + adds an empty workspace to the strip and keeps the overview open.
@@ -2119,7 +2128,8 @@ Item {
     }
 
     function newWorkspaceIdForScreen(screenName) {
-        var ids = root.allWorkspaces.concat(root.addedWorkspaces).map(function (workspace) { return Number(workspace.id); });
+        var ids = root.allWorkspaces.concat(root.addedWorkspaces, root.minimumWorkspacesForScreen(screenName))
+            .map(function (workspace) { return Number(workspace.id); });
         return WorkspaceModel.newWorkspaceId(ids, root.blockForScreen(screenName));
     }
 
@@ -3233,6 +3243,7 @@ Item {
         function workspaceStrip(mode: string): string { return root.setSettingFromIpc("workspaceStrip", mode); }
         function workspaceDrag(mode: string): string { return root.setSettingFromIpc("workspaceDrag", mode); }
         function workspaceStripIcons(mode: string): string { return root.setSettingFromIpc("workspaceStripIcons", mode); }
+        function workspaceStripMinimum(value: real): string { return root.setSettingFromIpc("workspaceStripMinimum", value); }
         function reorderWindows(mode: string): string { return root.setSettingFromIpc("reorderWindows", mode); }
         // What the overview is doing now, as JSON, for scripts and live checks.
         // The filter, windows, and selection describe the open overview only.

@@ -4,6 +4,7 @@ import QtQuick.Layouts
 import "WindowModel.js" as WindowModel
 import "GridLayout.js" as GridLayout
 import "GlideMotion.js" as GlideMotion
+import "WorkspaceModel.js" as WorkspaceModel
 import qs.Commons
 import qs.Commons as Commons
 import qs.Ui as Ui
@@ -128,8 +129,18 @@ Ui.BorderSurface {
     property real dragY: 0
     property real grabX: 0
     property real grabY: 0
-    // About twice a workspace thumbnail, so the strip stays visible around it.
-    property real dragScale: card.dragging ? Math.min(0.5, Style.space(240) / Math.max(1, card.width)) : 1
+    // About twice a workspace thumbnail away from the strip, so the strip
+    // stays visible around it, shrinking to a third of one as the pointer
+    // nears the strip, so the drop target stays visible under it.
+    property real stripApproach: 0
+    readonly property real dragFarWidth: Style.space(240)
+    readonly property real dragNearWidth: card.workspaceStrip
+        ? Math.min(card.dragFarWidth, card.workspaceStrip.thumbWidth / 3) // qmllint disable missing-property
+        : card.dragFarWidth
+    property real dragScale: card.dragging
+        ? Math.min(0.5, (card.dragFarWidth + (card.dragNearWidth - card.dragFarWidth) * card.stripApproach)
+            / Math.max(1, card.width))
+        : 1
     // Escape lets go of the drag.
     readonly property bool dragHeld: card.controller.draggedToplevel === modelData
     onDragHeldChanged: {
@@ -146,12 +157,24 @@ Ui.BorderSurface {
             card.controller.draggedToplevel = null;
         card.dragX = 0;
         card.dragY = 0;
+        card.stripApproach = 0;
         var target = card.controller.reorderTarget;
         card.controller.reorderTarget = null;
         if (drop && target)
             card.controller.reorderWindow(card.modelData, target);
         if (card.workspaceStrip)
             card.workspaceStrip.endDrag(drop && !target && card.canDragToStrip ? card.modelData : null);
+    }
+
+    // Shrinks the card as a scene point nears the strip.
+    function approachStrip(scenePoint) {
+        if (!card.canDragToStrip) {
+            card.stripApproach = 0;
+            return;
+        }
+        var strip = card.workspaceStrip;
+        var bottom = strip.mapToItem(null, 0, strip.height).y;
+        card.stripApproach = WorkspaceModel.stripApproach(scenePoint.y, bottom, Style.space(200));
     }
 
     // Aims the drop at the card under a scene point, other than this one.
@@ -387,6 +410,7 @@ Ui.BorderSurface {
             // From the scene point: the event's local position predates the
             // transform just set.
             card.aimReorder(point);
+            card.approachStrip(point);
             if (card.canDragToStrip)
                 card.workspaceStrip.dragTo(null, point.x, point.y);
         }

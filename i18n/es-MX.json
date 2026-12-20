@@ -69,6 +69,8 @@
   "settings.about.version": "Exposé %1",
   "settings.activationDelay": "Retraso de activación",
   "settings.activationDelay.description": "Cuánto tiempo debe quedarse el puntero en una esquina. 0 actúa al instante.",
+  "settings.alwaysShowWorkspaces": "Mostrar siempre los espacios de trabajo",
+  "settings.alwaysShowWorkspaces.description": "Mantiene en la franja los espacios de trabajo del 1 a este número aunque estén vacíos, como la barra. 0 muestra solo los que están en uso.",
   "settings.animationStyle": "Estilo de animación",
   "settings.animationStyle.description": "Elige cómo se abre y se cierra la vista general. Cada estilo recuerda su propia duración.",
   "settings.animationStyle.descriptionReducedMotion": "Las animaciones de Omarchy están desactivadas, así que la vista general aparece y desaparece al instante. Actívalas con omarchy toggle animations.",
