@@ -1476,6 +1476,8 @@ Item {
 
     function releaseBlurredSurface() {
         root.surfaceMounted = false;
+        // The surface is gone: nothing shows the stills any more.
+        root.stills = {};
         root.closingWorkspaces = null;
         root.closingCardToplevels = null;
         root.closingScreenToplevels = null;
