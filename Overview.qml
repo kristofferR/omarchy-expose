@@ -1974,7 +1974,8 @@ Item {
                 continue;
             var live = root.liveAspectRatioFor(top);
             var key = WindowModel.keyFor(top);
-            if (Math.abs(live - (root.sessionAspectRatios[key] || 0)) > 0.01) {
+            var previous = root.sessionAspectRatios[key] || 0;
+            if (!(previous > 0) || Math.abs(live - previous) / Math.max(live, previous) > 0.005) {
                 ratios = ratios || Object.assign({}, root.sessionAspectRatios);
                 ratios[key] = live;
             }

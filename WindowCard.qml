@@ -205,7 +205,7 @@ Ui.BorderSurface {
     readonly property real frameX: Style.spacing.sm + previewFrame.x
     readonly property real frameY: Style.spacing.sm + previewFrame.y
     readonly property var glideFinal: {
-        if (!card.glideActive || !card.parent)
+        if (!card.glideActive || !card.parent || !(previewFrame.width > 0) || !(previewFrame.height > 0))
             return null;
         var origin = card.cardLayerOrigin !== null
             ? card.cardLayerOrigin
@@ -213,8 +213,8 @@ Ui.BorderSurface {
         return {
             x: origin.x + card.x + card.frameX,
             y: origin.y + card.y + card.frameY,
-            width: Math.max(1, previewFrame.width),
-            height: Math.max(1, previewFrame.height)
+            width: previewFrame.width,
+            height: previewFrame.height
         };
     }
     readonly property var glideRect: card.glideFinal

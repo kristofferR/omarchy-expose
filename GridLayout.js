@@ -4,12 +4,20 @@
 // Look, and finds the card under a point or beside a card for arrow keys.
 // Pure: callers pass aspect ratios.
 
-function naturalWidth(entry) {
-    return Math.sqrt(entry.weight * entry.ratio);
-}
-
-function naturalHeight(entry) {
-    return Math.sqrt(entry.weight / entry.ratio);
+// Natural preview dimensions before scaling. Within [0.45, 4], cards share
+// roughly equal area; beyond that range, the preview keeps its exact aspect
+// ratio within the same width and height envelope so skinny windows neither
+// add letterbox padding nor crowd out normal windows.
+function naturalSize(ratio) {
+    var clamped = Math.max(0.45, Math.min(4, ratio));
+    var weight = Math.max(0.72, Math.min(1.28, Math.sqrt(clamped / 1.6)));
+    var width = Math.sqrt(weight * clamped);
+    var height = Math.sqrt(weight / clamped);
+    if (ratio > clamped)
+        height = width / ratio;
+    else if (ratio < clamped)
+        width = height * ratio;
+    return { width: width, height: height };
 }
 
 // For every row count up to maxRows, the cards split, in order, into the rows
@@ -22,7 +30,7 @@ function orderedRows(entries, maxRows, width, gap, padding) {
     var count = entries.length;
     var prefix = [0];
     for (var index = 0; index < count; index++)
-        prefix.push(prefix[index] + naturalWidth(entries[index]));
+        prefix.push(prefix[index] + entries[index].width);
 
     // The scale at which the cards from `first` up to `last` fill the width,
     // or 0 when their paddings and gaps leave the previews none.
@@ -85,8 +93,8 @@ function fittingScale(rows, width, height, gap, padding, chromeHeight) {
         var natural = 0;
         var tallest = 0;
         for (var entryIndex = 0; entryIndex < entries.length; entryIndex++) {
-            natural += naturalWidth(entries[entryIndex]);
-            tallest = Math.max(tallest, naturalHeight(entries[entryIndex]));
+            natural += entries[entryIndex].width;
+            tallest = Math.max(tallest, entries[entryIndex].height);
         }
         var cards = entries.length;
         scale = Math.min(scale, (width - cards * padding * 2 - (cards - 1) * gap) / natural);
@@ -108,8 +116,8 @@ function composeRows(rows, scale, width, height, gap, padding, chromeHeight) {
             var entry = entries[entryIndex];
             var card = {
                 index: entry.index,
-                width: scale * naturalWidth(entry) + padding * 2,
-                height: scale * naturalHeight(entry) + chromeHeight
+                width: scale * entry.width + padding * 2,
+                height: scale * entry.height + chromeHeight
             };
             cards.push(card);
             totalWidth += card.width;
@@ -157,9 +165,8 @@ function computeLayout(ratios, width, height, gap, padding, footerHeight) {
     var availableHeight = Math.max(1, height - edgeInset * 2);
     var entries = [];
     for (var index = 0; index < count; index++) {
-        var ratio = ratios[index];
-        var adaptiveWeight = Math.max(0.72, Math.min(1.28, Math.sqrt(ratio / 1.6)));
-        entries.push({ index: index, ratio: ratio, weight: adaptiveWeight });
+        var natural = naturalSize(ratios[index]);
+        entries.push({ index: index, width: natural.width, height: natural.height });
     }
 
     var chromeHeight = footerHeight + padding * 2 + (footerHeight > 0 ? padding : 0);
@@ -169,8 +176,8 @@ function computeLayout(ratios, width, height, gap, padding, footerHeight) {
     for (var entryIndex = 0; entryIndex < entries.length; entryIndex++) {
         var entry = entries[entryIndex];
         high = Math.min(high,
-            (availableWidth - padding * 2) / naturalWidth(entry),
-            (availableHeight - chromeHeight) / naturalHeight(entry));
+            (availableWidth - padding * 2) / entry.width,
+            (availableHeight - chromeHeight) / entry.height);
     }
     high = Math.max(1, high);
 
@@ -207,8 +214,12 @@ function previewRect(ratio, centered, sourceRect, bounds, padding, footerHeight)
     var maxWidth = bounds.width * 0.9;
     var maxHeight = bounds.height * 0.9;
     var footerSpacing = footerHeight > 0 ? padding : 0;
-    var previewWidth = Math.max(1, Math.min(maxWidth - padding * 2, (maxHeight - footerHeight - padding * 2 - footerSpacing) * ratio));
-    var previewHeight = Math.max(1, previewWidth / ratio);
+    var maxPreviewWidth = Math.max(1, maxWidth - padding * 2);
+    var maxPreviewHeight = Math.max(1, maxHeight - footerHeight - padding * 2 - footerSpacing);
+    var previewWidth = Math.min(maxPreviewWidth, maxPreviewHeight * ratio);
+    var previewHeight = Math.min(maxPreviewHeight, previewWidth / ratio);
+    previewWidth = Math.max(1, previewWidth);
+    previewHeight = Math.max(1, previewHeight);
     var cardWidth = previewWidth + padding * 2;
     var cardHeight = previewHeight + footerHeight + padding * 2 + footerSpacing;
     var centerX = bounds.x + bounds.width / 2;

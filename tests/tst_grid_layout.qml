@@ -144,6 +144,40 @@ TestCase {
             verify(rects[index].x >= 0 && rects[index].x + rects[index].width <= 640 + 0.001, "card " + index + " within the width");
     }
 
+    // Skinny windows beyond [0.45, 4] keep their exact shape without adding
+    // letterbox padding or shrinking normal cards beside them.
+    function test_skinnyWindowsKeepExactShapeWithoutCrushingNeighbours() {
+        var ratios = [1718 / 130, 297 / 1102, 1.6, 1.6];
+        var rects = layoutFor(ratios);
+        compare(rects.length, ratios.length);
+        for (var i = 0; i < rects.length; i++) {
+            verify(inside(rects[i]), "card " + i + " inside the area");
+            fuzzyCompare(previewRatio(rects[i]), ratios[i], 0.01);
+            for (var j = i + 1; j < rects.length; j++)
+                verify(!overlaps(rects[i], rects[j]), "cards " + i + " and " + j + " overlap");
+        }
+        // Extreme ratios stay bounded to the [0.45, 4] envelope, so a normal
+        // sibling still gets a full-sized card instead of being crushed.
+        var extremeTall = GridLayout.computeLayout([0.05, 1.6, 1.6], 1900, 850, 32, padding, footer);
+        fuzzyCompare(previewRatio(extremeTall[0]), 0.05, 0.001);
+        verify(extremeTall[1].width > 700, "normal sibling stays large next to tall strip: " + extremeTall[1].width);
+        var extremeWide = GridLayout.computeLayout([50, 1.6, 1.6], 1900, 850, 32, padding, footer);
+        fuzzyCompare(previewRatio(extremeWide[0]), 50, 0.1);
+        verify(extremeWide[1].width > 800, "normal sibling stays large next to wide strip: " + extremeWide[1].width);
+    }
+
+    function test_quickLookKeepsSkinnyShapesInsideBounds() {
+        var display = { x: 0, y: 0, width: areaWidth, height: areaHeight };
+        var wide = GridLayout.previewRect(1718 / 130, true, null, display, padding, footer);
+        verify(inside(wide));
+        fuzzyCompare(previewRatio(wide), 1718 / 130, 0.01);
+        var tall = GridLayout.previewRect(297 / 1102, true, null, display, padding, footer);
+        verify(inside(tall));
+        fuzzyCompare(previewRatio(tall), 297 / 1102, 0.01);
+        var hairline = GridLayout.previewRect(0.0001, true, null, display, padding, footer);
+        verify(inside(hairline));
+    }
+
     function test_indexAtFindsTheCardUnderAPoint() {
         compare(GridLayout.indexAt(grid, 50, 50), 0);
         compare(GridLayout.indexAt(grid, 250, 250), 3);
