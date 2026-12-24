@@ -329,6 +329,7 @@ Item {
     property var gestureTrack: null
 
     function beginGestureTrack(slot, opening) {
+        root.animationReplay = null;
         root.gestureTrack = { slot: slot, opening: opening, progress: opening ? 0 : 1, velocity: 0, samples: 0, time: -1, timedProgress: 0 };
         gestureTrackTimeout.restart();
     }
@@ -1183,14 +1184,16 @@ Item {
 
     // Opens Exposé in a mode, or switches an open one to it.
     function openOverview(mode, appIds) {
-        if (!root.opened && !root.openingPending)
+        if (!root.opened && !root.openingPending) {
             root.open(JSON.stringify({ mode: mode, apps: appIds }));
-        else if (!root.showsOverviewMode(mode, appIds))
+        } else if (!root.showsOverviewMode(mode, appIds)) {
             root.switchOverviewMode(mode, appIds);
-        else
+        } else {
             // Already showing it, but a gesture may still be holding it part
             // way: the request to open wins over the fingers.
+            root.animationReplay = null;
             root.releaseGestureTrack();
+        }
     }
 
     function switchOverviewMode(mode, appIds) {
@@ -1382,11 +1385,19 @@ Item {
 
     // Settings' animation preview: the overview really closes and, after a
     // moment on the desktop, opens again as it was, so both animations show as
-    // they are. Settings then returns to its page. Holds { mode, apps, screen,
-    // category }, and `reopened` once the overview is on its way back. Anything
-    // else the user asks for meanwhile ends the preview: an opening, a
-    // dismissal, another mode, Settings, the desktop, or a corner's action.
+    // they are. After a short pause on the settled overview, Settings returns
+    // to its page. Holds { mode, apps, screen, category }, and `reopened` once
+    // the overview is on its way back. Anything else the user asks for
+    // meanwhile ends the preview: an opening, a dismissal, another mode,
+    // Settings, the desktop, a corner's or gesture's action, or interacting
+    // with the overview.
     property var animationReplay: null
+    onAnimationReplayChanged: {
+        if (!root.animationReplay)
+            animationReplayPause.stop();
+        if (!root.animationReplay || !root.animationReplay.reopened)
+            animationReplayReturn.stop();
+    }
 
     function previewAnimation() {
         if (!root.opened || !root.motionSettled)
@@ -1423,6 +1434,23 @@ Item {
         }
     }
 
+    Timer {
+        id: animationReplayReturn
+        interval: 1000
+        onTriggered: {
+            var replay = root.animationReplay;
+            if (!replay || !replay.reopened || !root.opened || !root.surfaceMounted || !root.motionSettled || root.settingsOpen)
+                return;
+            root.openSettings(replay.category);
+            // Back on the button, the page's first control.
+            Qt.callLater(function () {
+                var surface = root.keyboardSurface();
+                if (surface && root.settingsOpen)
+                    surface.focusFirstSettingsControl();
+            });
+        }
+    }
+
     function completeMotion() {
         root.motionProgress = root.motionTarget;
         if (root.motionTarget > 0) {
@@ -1431,15 +1459,8 @@ Item {
             compositorBorders.refresh();
             Qt.callLater(root.focusKeyboardSurface);
             var replay = root.animationReplay;
-            if (replay && replay.reopened) {
-                root.openSettings(replay.category);
-                // Back on the button, the page's first control.
-                Qt.callLater(function () {
-                    var surface = root.keyboardSurface();
-                    if (surface && root.settingsOpen)
-                        surface.focusFirstSettingsControl();
-                });
-            }
+            if (replay && replay.reopened)
+                animationReplayReturn.restart();
             return;
         }
         backgroundBlurUpdate.stop();
@@ -1908,6 +1929,7 @@ Item {
     }
 
     function setFilter(value) {
+        root.animationReplay = null;
         root.filterText = value;
         root.restPointer();
         root.clearPreview();
@@ -1921,6 +1943,7 @@ Item {
             return;
         if (next === root.workspaceScope)
             return;
+        root.animationReplay = null;
         root.workspaceScope = next;
         root.restPointer();
         root.clearPreview();
@@ -2341,6 +2364,7 @@ Item {
         var wayland = WindowModel.waylandFor(top);
         if (!wayland || typeof wayland.close !== "function")
             return;
+        root.animationReplay = null;
         root.closingToplevels = root.closingToplevels.concat([top]);
         closingRelease.restart();
         // Sent after the captures have let go of the window.
@@ -2565,6 +2589,7 @@ Item {
 
     // Steps to the nearest card in a direction, across every mounted grid.
     function moveDirectional(dx, dy, slowMotion) {
+        root.animationReplay = null;
         var rects = [];
         var tops = [];
         var surfaces = surfaceInstances.instances;
@@ -2592,6 +2617,7 @@ Item {
     }
 
     function togglePreview(slowMotion) {
+        root.animationReplay = null;
         root.previewNavigationSlowMotion = false;
         root.previewSlowMotion = slowMotion === true;
         if (root.previewToplevel) {
@@ -3899,6 +3925,23 @@ Item {
                         root.scheduleHotCornerRearm();
                 }
                 onPointChanged: root.notePointer(overviewWindow, point.scenePosition)
+            }
+
+            // Cancel a pending preview return on press anywhere in the
+            // overview, passively so the underlying control still gets the
+            // click and Settings cannot reopen between press and release.
+            Item {
+                anchors.fill: parent
+                z: 250
+                PointHandler {
+                    acceptedButtons: Qt.AllButtons
+                    enabled: overviewWindow.inputGrabActive && !root.glideGateActive
+                        && !root.settingsOpen && root.animationReplay !== null
+                    onActiveChanged: {
+                        if (active)
+                            root.animationReplay = null;
+                    }
+                }
             }
 
             Repeater {

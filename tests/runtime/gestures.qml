@@ -26,6 +26,10 @@ Item {
     property bool openingPending: false
     property bool surfaceMounted: false
     property bool settingsOpen: false
+    property int settingsCategoryIndex: 0
+    property string effectiveOverviewScreenName: ""
+    property var openedSettingsCategories: []
+    property int firstSettingsControlFocused: 0
     property real motionProgress: 0
     property real motionTarget: 0
     property int motionEpoch: 0
@@ -95,8 +99,11 @@ Item {
         function write(text) { writes.push(text); }
     }
     QtObject { id: showDesktop; function show() {} }
+    QtObject {
+        id: stubKeyboardSurface
+        function focusFirstSettingsControl() { root.firstSettingsControlFocused++; }
+    }
     Timer { id: backgroundBlurUpdate }
-    Timer { id: animationReplayPause }
     Timer { id: floatingActivationTimeout }
     QtObject {
         id: movedWindowRefresh
@@ -120,10 +127,18 @@ Item {
     function applyToplevelMetadata() { applyToplevelMetadataCalls++; }
     function resetSessionToplevels() {}
     function clearPreview() {}
-    function closeSettings() {}
-    function openSettings(category) {}
+    function closeSettings() {
+        root.animationReplay = null;
+        root.settingsOpen = false;
+    }
+    function openSettings(category) {
+        root.animationReplay = null;
+        root.settingsCategoryIndex = Number(category) || 0;
+        root.settingsOpen = true;
+        root.openedSettingsCategories = root.openedSettingsCategories.concat([root.settingsCategoryIndex]);
+    }
     function focusKeyboardSurface() {}
-    function keyboardSurface() { return null; }
+    function keyboardSurface() { return stubKeyboardSurface; }
     function workspaceForScreen(name) { return root.screenWorkspaces[String(name || "")] || null; }
     function clearOverviewScreen() {}
     function scheduleBackgroundBlurUpdate() {}
@@ -160,9 +175,16 @@ Item {
             root.allToplevels = [];
             root.sessionIpc = {};
             root.screenWorkspaces = {};
+            root.settingsCategoryIndex = 0;
+            root.effectiveOverviewScreenName = "";
+            root.openedSettingsCategories = [];
+            root.firstSettingsControlFocused = 0;
             Quickshell.screens = [];
             root.dismiss();
             verifyClosed();
+            compare(root.animationReplay, null);
+            compare(animationReplayPause.running, false);
+            compare(animationReplayReturn.running, false);
         }
 
         // When the fingers moved by Hyprland's clock, which runs apart from
@@ -602,6 +624,70 @@ Item {
             verifyClosed();
             compare(root.closingCardToplevels, null);
             compare(root.closingScreenToplevels, null);
+        }
+
+        function test_previewAnimationWaitsBeforeReturningSettings() {
+            openSettled();
+            root.settingsCategoryIndex = 5;
+            root.settingsOpen = true;
+
+            root.previewAnimation();
+            compare(root.settingsOpen, false);
+            verify(root.animationReplay !== null);
+            compare(root.animationReplay.reopened, false);
+
+            verifyClosed();
+            compare(animationReplayPause.running, true);
+            verifyOpen();
+
+            compare(root.settingsOpen, false);
+            compare(root.openedSettingsCategories.length, 0);
+            compare(animationReplayReturn.running, true);
+            compare(animationReplayReturn.interval, 1000);
+
+            wait(200);
+            compare(root.settingsOpen, false);
+            compare(animationReplayReturn.running, true);
+
+            tryCompare(root, "settingsOpen", true, 2000);
+            compare(root.openedSettingsCategories, [5]);
+            compare(root.animationReplay, null);
+            tryCompare(root, "firstSettingsControlFocused", 1, 500);
+        }
+
+        function test_previewAnimationReturnCancelsOnActivity() {
+            openSettled();
+            root.settingsCategoryIndex = 5;
+            root.settingsOpen = true;
+            root.previewAnimation();
+            verifyClosed();
+            verifyOpen();
+            compare(animationReplayReturn.running, true);
+
+            root.dismiss();
+            compare(root.animationReplay, null);
+            compare(animationReplayReturn.running, false);
+            verifyClosed();
+
+            // A closing gesture during the return pause cancels the return
+            // even when the fingers snap the overview back open.
+            openSettled();
+            root.settingsCategoryIndex = 5;
+            root.settingsOpen = true;
+            root.previewAnimation();
+            verifyClosed();
+            verifyOpen();
+            compare(animationReplayReturn.running, true);
+
+            root.runGesture("3-down");
+            compare(root.animationReplay, null);
+            compare(animationReplayReturn.running, false);
+            move("3-down", 50);
+            rest();
+            lift("3-down", false);
+            verifyOpen();
+            compare(animationReplayReturn.running, false);
+            compare(root.settingsOpen, false);
         }
     }
 }
