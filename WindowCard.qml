@@ -29,6 +29,9 @@ Ui.BorderSurface {
     // Optional cached window-space origin of cardLayer, avoiding per-frame
     // mapToItem calls during Glide animations.
     property var cardLayerOrigin: null
+    // Optional callback (dragged, target) -> { side, rect } | null used to
+    // suppress no-op reorder drops in stacked rows.
+    property var reorderPlacement: null
     // The window's capture, which workspace thumbnails draw from too.
     readonly property alias captureItem: captureLayer
     // Position in the filtered list; -1 hides the card.
@@ -159,6 +162,8 @@ Ui.BorderSurface {
         var inGrid = card.parent.mapFromItem(null, scenePoint.x, scenePoint.y);
         var index = card.controller.reorderWindows ? GridLayout.indexAt(card.windowLayout, inGrid.x, inGrid.y) : -1;
         var top = index >= 0 ? card.screenToplevels[index] : null;
+        if (top && top !== card.modelData && card.reorderPlacement && !card.reorderPlacement(card.modelData, top))
+            top = null;
         card.controller.reorderTarget = top && top !== card.modelData ? top : null;
     }
 
