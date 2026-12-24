@@ -1,0 +1,19 @@
+#!/bin/bash
+# Exercise LivePreviewPacer.qml with a real Qt Quick window, frameSwapped,
+# and grabToImage pixel comparisons.
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+test_dir=$(mktemp -d)
+trap 'rm -rf "$test_dir"' EXIT
+cp LivePreviewPacer.qml PreviewPacing.js WindowModel.js "$test_dir/"
+cp tests/runtime/preview-pacing.qml "$test_dir/main.qml"
+
+QT_QPA_PLATFORM=offscreen QT_FORCE_STDERR_LOGGING=1 timeout 20s /usr/lib/qt6/bin/qml "$test_dir/main.qml" > "$test_dir/output" 2>&1 || {
+  cat "$test_dir/output"
+  exit 1
+}
+cat "$test_dir/output"
+rg -q 'PASS: live preview pacer' "$test_dir/output"
+if rg -q 'FAIL:|TypeError|ReferenceError|Unable to assign|Binding loop' "$test_dir/output"; then
+  exit 1
+fi

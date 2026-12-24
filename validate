@@ -27,6 +27,7 @@ QT_QPA_PLATFORM=offscreen timeout 300s "$qt6_bin/qmltestrunner" -input tests
 ./tests/check-special-rehide-runtime
 ./tests/check-pointer-runtime
 ./tests/check-gesture-runtime
+./tests/check-preview-pacing-runtime
 ./tests/check-theme-runtime
 ./tests/check-wallpaper-runtime
 ./tests/check-translations
@@ -66,14 +67,14 @@ printf 'module qs.Commons\nsingleton Color 1.0 Color.qml\nTranslations 1.0 Trans
   --unqualified disable \
   --unused-imports disable \
   --block-scope-var-declaration disable \
-  Overview.qml ShowDesktop.qml WindowCard.qml WindowCapture.qml BackdropShadow.qml UpdateNotice.qml WorkspaceStrip.qml WindowBorders.qml SettingsView.qml ThemedControl.qml ThemeDivider.qml PluginSettings.qml WallpaperSource.qml WallpaperBackdrop.qml ThemedIcons.qml
+  Overview.qml ShowDesktop.qml WindowCard.qml WindowCapture.qml LivePreviewPacer.qml BackdropShadow.qml UpdateNotice.qml WorkspaceStrip.qml WindowBorders.qml SettingsView.qml ThemedControl.qml ThemeDivider.qml PluginSettings.qml WallpaperSource.qml WallpaperBackdrop.qml ThemedIcons.qml
 
 # Lint the runtime fixture after injecting its host functions and imports.
 ./tests/check-settings-runtime --lint
 
 # One file per call: bash -n checks only its first argument and hands the
 # rest to that script as arguments.
-for script in background-blur-session trackpad-gestures tests/live/check-ipc tests/check-theme-runtime tests/check-settings-runtime tests/check-hot-corner-runtime tests/check-special-rehide-runtime tests/check-pointer-runtime tests/check-gesture-runtime tests/check-wallpaper-runtime tests/check-themed-icons-runtime tests/check-blur-lock tests/check-translations; do
+for script in background-blur-session trackpad-gestures tests/live/check-ipc tests/check-theme-runtime tests/check-settings-runtime tests/check-hot-corner-runtime tests/check-special-rehide-runtime tests/check-pointer-runtime tests/check-gesture-runtime tests/check-preview-pacing-runtime tests/check-wallpaper-runtime tests/check-themed-icons-runtime tests/check-blur-lock tests/check-translations; do
   bash -n "$script"
 done
 timeout 15s ./tests/check-blur-lock

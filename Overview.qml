@@ -19,6 +19,7 @@ import "ScreenLayout.js" as ScreenLayout
 import "SettingsSchema.js" as SettingsSchema
 import "HotCorners.js" as HotCorners
 import "Gestures.js" as Gestures
+import "PreviewPacing.js" as PreviewPacing
 
 Item {
     id: root
@@ -1903,8 +1904,11 @@ Item {
         root.pointerPosition = position;
         // Only once Qt has delivered the move to the cards as well: the
         // surface hears of it first, while a card just left still has it.
-        if (moved)
+        if (moved) {
+            if (surface && typeof surface.notePointerMoved === "function")
+                surface.notePointerMoved();
             Qt.callLater(function () { root.pointedToplevel = root.pointerToplevel; });
+        }
     }
 
     function setFilter(value) {
@@ -2335,6 +2339,12 @@ Item {
                 || root.closingDeadToplevels.indexOf(top) !== -1)
             return null;
         return WindowModel.waylandFor(top);
+    }
+
+    function isVisibleOnMonitor(top) {
+        var monitors = Hyprland.monitors ? Hyprland.monitors.values : [];
+        var ipc = root.sessionIpc[WindowModel.keyFor(top)];
+        return PreviewPacing.isVisibleOnMonitor(top, monitors, root.shownSpecials, ipc);
     }
 
     function requestClose(top) {
@@ -3814,6 +3824,35 @@ Item {
                 opacity: root.effectiveBackgroundDim / 100 * root.glideCover * root.glideBackdrop
             }
 
+            function notePointerMoved() {
+                if (overviewWindow.hasGrid)
+                    livePreviewPacer.notePointerMoved();
+            }
+
+            LivePreviewPacer {
+                id: livePreviewPacer
+                active: root.livePreviews && root.opened && overviewWindow.hasGrid
+                settled: root.motionSettled
+                refreshRate: {
+                    var mon = root.monitorForScreen(overviewWindow.screenName);
+                    var rate = mon && mon.lastIpcObject ? Number(mon.lastIpcObject.refreshRate) : 0;
+                    return isFinite(rate) && rate > 0 ? rate : 60;
+                }
+                isVisibleWindow: root.isVisibleOnMonitor
+            }
+
+            Connections {
+                target: root
+                enabled: livePreviewPacer.active
+                function onModelRevisionChanged() { livePreviewPacer.noteTopologyChanged(); }
+                function onShownSpecialsChanged() { livePreviewPacer.noteTopologyChanged(); }
+            }
+
+            onCardsRevisionChanged: {
+                if (livePreviewPacer.active)
+                    livePreviewPacer.noteTopologyChanged();
+            }
+
             // Losing the keyboard means Hyprland has already handed focus back,
             // so the chosen window's focus can be dispatched without waiting for
             // the closing animation. Also tracks when the first fullscreen frame
@@ -3866,6 +3905,8 @@ Item {
                             if (backdropLoader.active && backdropLoader.item && backdropLoader.item.ready) // qmllint disable missing-property
                                 overviewWindow.backdropWarmupDone = true;
                         }
+                        if (overviewWindow.hasGrid)
+                            livePreviewPacer.noteFrameSwapped();
                     }
                 }
             }
@@ -4235,6 +4276,7 @@ Item {
                             screenName: overviewWindow.screenName
                             wallpaper: wallpaperSource.source
                             captureItemFor: overviewWindow.captureItemFor
+                            previewPacer: livePreviewPacer
                         }
                     }
 
@@ -4292,6 +4334,7 @@ Item {
                                     screenSlots: overviewWindow.screenSlots
                                     acceptsKeyboard: overviewWindow.acceptsKeyboard || root.multiMonitorMode === "all-monitors"
                                     workspaceStrip: workspaceStripLoader.item
+                                    previewPacer: livePreviewPacer
                                     screenName: overviewWindow.screenName
                                     windowLayout: overviewArea.windowLayout
                                     previewBounds: overviewArea.previewBounds

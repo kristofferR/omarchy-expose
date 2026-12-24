@@ -24,6 +24,8 @@ Ui.BorderSurface {
     // The display's workspace strip, which a card can be dragged onto; null
     // when the strip is off.
     property var workspaceStrip: null
+    // The display's live preview pacer; null in standalone test harnesses.
+    property var previewPacer: null
     // The display this card is drawn on, which Glide finds the window's place on.
     property string screenName: ""
     // Optional cached window-space origin of cardLayer, avoiding per-frame
@@ -541,15 +543,41 @@ Ui.BorderSurface {
                         ? card.effectiveGlideTextureSize
                         : Qt.size(0, 0)
 
-                    // Live while open, and on landing Glide cards while closing
-                    // so a preview flying home never jumps when its window takes
-                    // over; non-landing cards freeze during close to cut GPU churn.
+                    // Live while open (paced by previewPacer once motion settles), and on
+                    // landing Glide cards while closing so a preview flying home
+                    // never jumps when its window takes over; non-landing cards
+                    // freeze during close to cut GPU churn.
                     WindowCapture {
                         id: capture
+                        readonly property bool paced: card.previewPacer !== null
+                            && card.controller.livePreviews && card.controller.surfaceMounted
+                            && card.inLayout && !card.closingDead && card.controller.opened
                         anchors.fill: parent
                         source: card.controller.captureSourceFor(card.modelData)
                         live: card.controller.livePreviews && card.controller.surfaceMounted && card.inLayout && !card.closingDead
-                            && (card.controller.opened || (card.controller.glideMotion && card.glideStart !== null))
+                            && ((card.controller.opened && (card.previewPacer ? card.previewPacer.liveActive : true))
+                                || (!card.controller.opened && card.controller.glideMotion && card.glideStart !== null))
+                        onPacedChanged: {
+                            if (!card.previewPacer)
+                                return;
+                            if (capture.paced) {
+                                card.previewPacer.registerCapture(capture, card.modelData);
+                                // A card revealed again after being filtered out may hold
+                                // an older frame; pull one fresh frame immediately.
+                                if (!capture.live && capture.hasContent)
+                                    capture.captureOnce();
+                            } else {
+                                card.previewPacer.unregisterCapture(capture);
+                            }
+                        }
+                        Component.onCompleted: {
+                            if (capture.paced && card.previewPacer)
+                                card.previewPacer.registerCapture(capture, card.modelData);
+                        }
+                        Component.onDestruction: {
+                            if (card.previewPacer)
+                                card.previewPacer.unregisterCapture(capture);
+                        }
                     }
 
                 }

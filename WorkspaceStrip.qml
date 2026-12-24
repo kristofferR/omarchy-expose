@@ -20,6 +20,8 @@ Item {
     required property url wallpaper
     // The card capture for a window; thumbnails draw from it.
     required property var captureItemFor
+    // The display's live preview pacer; null in standalone test harnesses.
+    property var previewPacer: null
 
     // The display chosen in the display row, shown while it stays connected.
     property string pickedScreenName: ""
@@ -290,8 +292,28 @@ Item {
                                 Component {
                                     id: ownCapture
                                     WindowCapture {
+                                        id: stripCapture
+                                        readonly property bool paced: strip.previewPacer !== null
+                                            && strip.controller.livePreviews && strip.controller.opened
                                         source: strip.controller.captureSourceFor(thumbWindow.modelData)
                                         live: strip.controller.livePreviews && strip.controller.opened
+                                            && (strip.previewPacer ? strip.previewPacer.liveActive : true)
+                                        onPacedChanged: {
+                                            if (!strip.previewPacer)
+                                                return;
+                                            if (stripCapture.paced)
+                                                strip.previewPacer.registerCapture(stripCapture, thumbWindow.modelData);
+                                            else
+                                                strip.previewPacer.unregisterCapture(stripCapture);
+                                        }
+                                        Component.onCompleted: {
+                                            if (stripCapture.paced && strip.previewPacer)
+                                                strip.previewPacer.registerCapture(stripCapture, thumbWindow.modelData);
+                                        }
+                                        Component.onDestruction: {
+                                            if (strip.previewPacer)
+                                                strip.previewPacer.unregisterCapture(stripCapture);
+                                        }
                                     }
                                 }
 

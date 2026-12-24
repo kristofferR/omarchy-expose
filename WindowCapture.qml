@@ -47,6 +47,13 @@ ScreencopyView {
             capture.scheduleRestart();
     }
 
+    // Requests a single frame only once the capture context is ready and has
+    // already copied its first frame, avoiding warnings and initial-frame damage.
+    function captureOnce() {
+        if (!capture.restarting && capture.source && capture.hasContent)
+            capture.captureFrame();
+    }
+
     onStopped: capture.scheduleRestart()
     // A capture can start mid-resize, such as when closing a window rebuilds
     // the cards while its neighbour grows, and never get a first frame.
