@@ -79,6 +79,7 @@ Item {
     function restPointer() {}
     property var pointerSurface: null
     property int modelRevision: 0
+    property int previewRefreshRevision: 0
     property var allToplevels: []
     property var sessionToplevels: []
     property var sessionIpc: ({})

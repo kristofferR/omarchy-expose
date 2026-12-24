@@ -306,6 +306,10 @@ Item {
                                             else
                                                 strip.previewPacer.unregisterCapture(stripCapture);
                                         }
+                                        onHasContentChanged: {
+                                            if (stripCapture.paced && stripCapture.hasContent && strip.previewPacer)
+                                                strip.previewPacer.noteCaptureReady();
+                                        }
                                         Component.onCompleted: {
                                             if (stripCapture.paced && strip.previewPacer)
                                                 strip.previewPacer.registerCapture(stripCapture, thumbWindow.modelData);

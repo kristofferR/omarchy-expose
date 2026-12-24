@@ -247,21 +247,30 @@ Item {
             return;
         for (var i = 0; i < pacer._captures.length; i++) {
             if (pacer._captures[i].capture === capture) {
-                pacer._captures[i].toplevel = toplevel;
+                if (pacer._captures[i].toplevel !== toplevel) {
+                    pacer._captures[i].toplevel = toplevel;
+                    pacer.applyAction(PreviewPacing.onTopologyChanged(pacer._state));
+                }
                 pacer.syncOffPollTimer();
                 return;
             }
         }
         var id = "c" + (pacer._nextCaptureId++);
         pacer._captures.push({ id: id, capture: capture, toplevel: toplevel });
+        pacer.applyAction(PreviewPacing.onTopologyChanged(pacer._state));
         pacer.syncOffPollTimer();
     }
 
     function unregisterCapture(capture) {
+        var removed = false;
         for (var i = pacer._captures.length - 1; i >= 0; i--) {
-            if (pacer._captures[i].capture === capture)
+            if (pacer._captures[i].capture === capture) {
                 pacer._captures.splice(i, 1);
+                removed = true;
+            }
         }
+        if (removed)
+            pacer.applyAction(PreviewPacing.onTopologyChanged(pacer._state));
         pacer.syncOffPollTimer();
     }
 
@@ -273,8 +282,11 @@ Item {
         PreviewPacing.onPointerMoved(pacer._state, pacer.nowMs());
     }
 
-    function noteTopologyChanged() {
-        pacer.applyAction(PreviewPacing.onTopologyChanged(pacer._state));
+    function noteContentRefresh() {
+        pacer.applyAction(PreviewPacing.onContentRefresh(pacer._state, pacer.nowMs()));
+    }
+
+    function noteCaptureReady() {
         pacer.syncOffPollTimer();
     }
 

@@ -128,6 +128,53 @@ function findMonitor(toplevel, monitors, info) {
     return monObj;
 }
 
+function numOrNaN(v) {
+    return v === null || v === undefined || v === "" ? NaN : Number(v);
+}
+
+function sameNum(a, b) {
+    var na = numOrNaN(a);
+    var nb = numOrNaN(b);
+    return na === nb || (isNaN(na) && isNaN(nb));
+}
+
+// Whether any window's placement, size, workspace, monitor, or state changed
+// between two sessionIpc snapshots. Ignores title-only or focus-history updates
+// so external plugins polling Hyprland.refreshToplevels() cannot wake live mode.
+function ipcLayoutChanged(previousIpc, nextIpc) {
+    if (!previousIpc || !nextIpc)
+        return false;
+    var prevKeys = Object.keys(previousIpc);
+    var nextKeys = Object.keys(nextIpc);
+    if (prevKeys.length !== nextKeys.length)
+        return true;
+    for (var i = 0; i < nextKeys.length; i++) {
+        var key = nextKeys[i];
+        if (!Object.prototype.hasOwnProperty.call(previousIpc, key))
+            return true;
+        var a = previousIpc[key] || {};
+        var b = nextIpc[key] || {};
+        var aSize = a.size || [];
+        var bSize = b.size || [];
+        var aAt = a.at || [];
+        var bAt = b.at || [];
+        var aWs = a.workspace || {};
+        var bWs = b.workspace || {};
+        if (!sameNum(aSize[0], bSize[0])
+                || !sameNum(aSize[1], bSize[1])
+                || !sameNum(aAt[0], bAt[0])
+                || !sameNum(aAt[1], bAt[1])
+                || !sameNum(aWs.id, bWs.id)
+                || String(aWs.name || "") !== String(bWs.name || "")
+                || !sameNum(a.monitor, b.monitor)
+                || Boolean(a.floating) !== Boolean(b.floating)
+                || Boolean(a.pinned) !== Boolean(b.pinned)
+                || !sameNum(a.fullscreen || 0, b.fullscreen || 0))
+            return true;
+    }
+    return false;
+}
+
 // Snapshots map capture id -> QQuickItemGrabResult (or a comparable value in
 // unit tests). Comparing `.image` uses Qt's native C++ QImage equality.
 function hasKeys(snapshot, keys) {
@@ -311,6 +358,16 @@ function onTopologyChanged(state) {
     if (state.phase === PHASE_OFF_POLL || state.phase === PHASE_VERIFY)
         return enterCooling(state, false, false);
     return null;
+}
+
+// Called when a desktop action or layout change can resize, retile, or reveal
+// windows (such as moving a card to another workspace or closing a window).
+// Enters PHASE_LIVE right away so resized windows capture fresh frames instead
+// of waiting out overview animation cooling swaps, then settles back to idle.
+function onContentRefresh(state, now) {
+    if (state.phase === PHASE_INACTIVE || state.phase === PHASE_SETTLING)
+        return null;
+    return enterLive(state, now);
 }
 
 // Called on every overviewWindow frameSwapped.

@@ -126,6 +126,7 @@ Window {
         repeat: true
         property int elapsed: 0
         property int armedAtIdle: 0
+        property int offCountBeforeReady: 0
         onTriggered: {
             elapsed += interval;
             // Step 0: static visible window settles from live -> armed within 900 ms.
@@ -224,11 +225,44 @@ Window {
             if (win.step === 5) {
                 if (pacer.phase === "live" && pacer.liveActive) {
                     win.externalBurst = false;
+                    win.offMoving = false;
                     win.require(win.offCaptureCount >= 2, "off-workspace capture was polled despite rapid visible replies");
-                    console.log("PASS: live preview pacer settles idle, wakes on active motion, ignores active ticks during off-poll, and detects off-workspace changes without starvation");
-                    Qt.quit();
+                    // Remove offCard and mark it unready (simulating a capture
+                    // restarting after a workspace move) before settling to armed.
+                    pacer.unregisterCapture(offCard);
+                    offCard.hasContent = false;
+                    pacer.registerCapture(offCard, "off-ws");
+                    win.step = 6;
+                    elapsed = 0;
                 } else if (elapsed > 3000) {
                     win.fail("off-workspace pixel change was starved or did not promote to live (phase=" + pacer.phase + ", offCaptures=" + win.offCaptureCount + ")");
+                }
+                return;
+            }
+            // Step 6: once settled back to armed while offCard is unready, mark
+            // offCard ready and notify noteCaptureReady() to start offPollTimer.
+            if (win.step === 6) {
+                if (pacer.phase === "armed") {
+                    offCountBeforeReady = win.offCaptureCount;
+                    offCard.hasContent = true;
+                    win.offMoving = true;
+                    pacer.noteCaptureReady();
+                    win.step = 7;
+                    elapsed = 0;
+                } else if (elapsed > 3500) {
+                    win.fail("did not return to armed with unready offCard (phase=" + pacer.phase + ")");
+                }
+                return;
+            }
+            // Step 7: offPollTimer started by noteCaptureReady() polls offCard and detects motion.
+            if (win.step === 7) {
+                if (pacer.phase === "live" && pacer.liveActive) {
+                    win.require(win.offCaptureCount > offCountBeforeReady,
+                        "late-ready off-workspace capture must be polled after noteCaptureReady()");
+                    console.log("PASS: live preview pacer settles idle, wakes on active motion, detects off-workspace changes without starvation, and starts polling late-ready captures");
+                    Qt.quit();
+                } else if (elapsed > 2500) {
+                    win.fail("late-ready off-workspace capture was not polled after noteCaptureReady() (phase=" + pacer.phase + ", offCaptures=" + win.offCaptureCount + ")");
                 }
             }
         }

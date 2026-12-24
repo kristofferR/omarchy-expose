@@ -342,4 +342,117 @@ TestCase {
         compare(state.liveSample1, null);
         verify(a.stopAll);
     }
+
+    function test_contentRefreshWakesCoolingImmediatelyAndIgnoresInactiveOrSettling() {
+        var state = PreviewPacing.createState();
+
+        // Inactive ignores content refresh completely.
+        compare(PreviewPacing.onContentRefresh(state, 100), null);
+        compare(state.phase, PreviewPacing.PHASE_INACTIVE);
+        verify(!state.live);
+
+        // Settling stays in PHASE_SETTLING (live already true, timers stopped).
+        PreviewPacing.syncActive(state, true, false, 200);
+        compare(PreviewPacing.onContentRefresh(state, 250), null);
+        compare(state.phase, PreviewPacing.PHASE_SETTLING);
+        verify(state.live);
+
+        // Settle into ARMED, then enter COOLING (e.g. during a card drag).
+        PreviewPacing.syncActive(state, true, true, 300);
+        PreviewPacing.onLiveCheckTimer(state, true);
+        PreviewPacing.onLiveGrabResult(state, "live-s1", { c1: "narrow" }, 500);
+        PreviewPacing.onLiveGapTimer(state, true);
+        PreviewPacing.onFrameSwapped(state, 745);
+        PreviewPacing.onLiveGrabResult(state, "live-s2", { c1: "narrow" }, 750);
+        PreviewPacing.onSettleElapsed(state, 810, true, []);
+        PreviewPacing.onPointerMoved(state, 900);
+        PreviewPacing.onFrameSwapped(state, 910);
+        compare(state.phase, PreviewPacing.PHASE_COOLING);
+        verify(!state.live);
+
+        // Dropping a card onto another workspace triggers content refresh right
+        // away during COOLING, entering PHASE_LIVE immediately instead of
+        // waiting out drag and card-resize cooling swaps.
+        var a = PreviewPacing.onContentRefresh(state, 1000);
+        compare(state.phase, PreviewPacing.PHASE_LIVE);
+        verify(state.live);
+        compare(a.liveCheckMs, PreviewPacing.LIVE_INITIAL_CHECK_MS);
+        verify(!a.settle);
+
+        // Subsequent metadata refresh (e.g. movedWindowRefresh at +100 ms)
+        // resets the initial live check cleanly and invalidates in-flight grabs.
+        var genBefore = state.generation;
+        a = PreviewPacing.onContentRefresh(state, 1100);
+        compare(state.phase, PreviewPacing.PHASE_LIVE);
+        verify(state.live);
+        verify(state.generation > genBefore);
+        compare(a.liveCheckMs, PreviewPacing.LIVE_INITIAL_CHECK_MS);
+
+        // Once the resized window finishes painting, identical snapshots return
+        // to passive ARMED.
+        PreviewPacing.onLiveCheckTimer(state, true);
+        PreviewPacing.onLiveGrabResult(state, "live-s1", { c1: "wide" }, 1300);
+        PreviewPacing.onLiveGapTimer(state, true);
+        PreviewPacing.onFrameSwapped(state, 1545);
+        PreviewPacing.onLiveGrabResult(state, "live-s2", { c1: "wide" }, 1550);
+        compare(state.phase, PreviewPacing.PHASE_COOLING);
+        verify(!state.live);
+        a = PreviewPacing.onSettleElapsed(state, 1610, true, []);
+        compare(state.phase, PreviewPacing.PHASE_ARMED);
+        verify(a.armVisible);
+
+        // Also wakes cleanly from ARMED and OFF_POLL.
+        a = PreviewPacing.onContentRefresh(state, 1700);
+        compare(state.phase, PreviewPacing.PHASE_LIVE);
+        verify(state.live);
+
+        PreviewPacing.onLiveCheckTimer(state, true);
+        PreviewPacing.onLiveGrabResult(state, "live-s1", { c1: "wide", c2: "off" }, 1900);
+        PreviewPacing.onLiveGapTimer(state, true);
+        PreviewPacing.onLiveGrabResult(state, "live-s2", { c1: "wide", c2: "off" }, 2150);
+        PreviewPacing.onSettleElapsed(state, 2210, true, ["c2"]);
+        PreviewPacing.onOffPollTimer(state, ["c2"]);
+        compare(state.phase, PreviewPacing.PHASE_OFF_POLL);
+        a = PreviewPacing.onContentRefresh(state, 3450);
+        compare(state.phase, PreviewPacing.PHASE_LIVE);
+        verify(state.live);
+        compare(a.liveCheckMs, PreviewPacing.LIVE_INITIAL_CHECK_MS);
+    }
+
+    function test_ipcLayoutChangedIgnoresTitleOnlyRefreshesAndDetectsGeometryChanges() {
+        var base = {
+            a: { size: [749, 814], at: [10, 38], workspace: { id: 1, name: "1" }, monitor: 0, floating: false, pinned: false, fullscreen: 0, title: "Old title", focusHistoryID: 1 },
+            b: { size: [749, 814], at: [770, 38], workspace: { id: 1, name: "1" }, monitor: 0, floating: false, pinned: false, fullscreen: 0, title: "Still" }
+        };
+        var titleOnly = {
+            a: { size: [749, 814], at: [10, 38], workspace: { id: 1, name: "1" }, monitor: 0, floating: false, pinned: false, fullscreen: 0, title: "New title 12:01", focusHistoryID: 0 },
+            b: { size: [749, 814], at: [770, 38], workspace: { id: 1, name: "1" }, monitor: 0, floating: false, pinned: false, fullscreen: 0, title: "Still" }
+        };
+        verify(!PreviewPacing.ipcLayoutChanged(base, titleOnly));
+
+        // Missing numeric fields in both snapshots do not trigger NaN !== NaN false positives.
+        verify(!PreviewPacing.ipcLayoutChanged({ a: {} }, { a: { title: "Updated" } }));
+
+        // Resized tiled window (e.g. surviving neighbour after drag/close).
+        var resized = {
+            a: titleOnly.a,
+            b: { size: [1512, 814], at: [10, 38], workspace: { id: 1, name: "1" }, monitor: 0, floating: false, pinned: false, fullscreen: 0 }
+        };
+        verify(PreviewPacing.ipcLayoutChanged(base, resized));
+
+        // Moved to another workspace with identical size.
+        var movedWs = {
+            a: { size: [749, 814], at: [10, 38], workspace: { id: 2, name: "2" }, monitor: 0, floating: false, pinned: false, fullscreen: 0 },
+            b: base.b
+        };
+        verify(PreviewPacing.ipcLayoutChanged(base, movedWs));
+
+        // Floating/fullscreen change or window count change.
+        var floated = {
+            a: { size: [749, 814], at: [10, 38], workspace: { id: 1, name: "1" }, monitor: 0, floating: true, pinned: false, fullscreen: 0 },
+            b: base.b
+        };
+        verify(PreviewPacing.ipcLayoutChanged(base, floated));
+        verify(PreviewPacing.ipcLayoutChanged(base, { b: base.b }));
+    }
 }

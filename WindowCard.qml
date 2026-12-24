@@ -570,6 +570,10 @@ Ui.BorderSurface {
                                 card.previewPacer.unregisterCapture(capture);
                             }
                         }
+                        onHasContentChanged: {
+                            if (capture.paced && capture.hasContent && card.previewPacer)
+                                card.previewPacer.noteCaptureReady();
+                        }
                         Component.onCompleted: {
                             if (capture.paced && card.previewPacer)
                                 card.previewPacer.registerCapture(capture, card.modelData);

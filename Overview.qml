@@ -759,6 +759,7 @@ Item {
         root.desktopEntriesRevision++;
     }
     property int modelRevision: 0
+    property int previewRefreshRevision: 0
     property var sessionToplevels: []
     // Each session window's card shape, by WindowModel.keyFor.
     property var sessionAspectRatios: ({})
@@ -847,6 +848,7 @@ Item {
         root.restPointer();
         root.clearPreview();
         root.modelRevision++;
+        root.previewRefreshRevision++;
         root.selectedToplevel = root.originToplevel;
     }
 
@@ -1202,6 +1204,7 @@ Item {
         root.restPointer();
         root.clearPreview();
         root.modelRevision++;
+        root.previewRefreshRevision++;
         root.selectedToplevel = root.originToplevel;
     }
 
@@ -1916,6 +1919,7 @@ Item {
         root.restPointer();
         root.clearPreview();
         root.modelRevision++;
+        root.previewRefreshRevision++;
         root.selectedToplevel = root.filteredToplevels[0] || null;
     }
 
@@ -1929,6 +1933,7 @@ Item {
         root.restPointer();
         root.clearPreview();
         root.modelRevision++;
+        root.previewRefreshRevision++;
         root.selectedToplevel = root.originToplevel;
     }
 
@@ -1950,6 +1955,7 @@ Item {
         root.restPointer();
         root.clearPreview();
         root.modelRevision++;
+        root.previewRefreshRevision++;
     }
 
     // A Hyprland refresh reports every window's change on its own, so the
@@ -1965,6 +1971,7 @@ Item {
         // Focus history arrives with the first refresh after a shell restart.
         if (!root.originToplevel)
             root.originToplevel = WindowModel.mostRecent(root.allToplevels);
+        var previousIpc = root.sessionIpc;
         var membershipChanged = root.syncSessionToplevels();
         if (!membershipChanged)
             root.captureSessionIpc();
@@ -1985,8 +1992,11 @@ Item {
         }
         if (ratios)
             root.sessionAspectRatios = ratios;
-        if (!membershipChanged)
+        if (!membershipChanged) {
             root.modelRevision++;
+            if (ratios || PreviewPacing.ipcLayoutChanged(previousIpc, root.sessionIpc))
+                root.previewRefreshRevision++;
+        }
         root.clearUnlistedPreview();
         root.settleSessionOrder();
     }
@@ -2438,6 +2448,7 @@ Item {
         });
         root.captureSessionIpc();
         root.modelRevision++;
+        root.previewRefreshRevision++;
         // A window opening or closing retiles its neighbours, and Hyprland
         // reports their new sizes on the next refresh.
         movedWindowRefresh.restart();
@@ -3844,13 +3855,13 @@ Item {
             Connections {
                 target: root
                 enabled: livePreviewPacer.active
-                function onModelRevisionChanged() { livePreviewPacer.noteTopologyChanged(); }
-                function onShownSpecialsChanged() { livePreviewPacer.noteTopologyChanged(); }
+                function onShownSpecialsChanged() { livePreviewPacer.noteContentRefresh(); }
+                function onPreviewRefreshRevisionChanged() { livePreviewPacer.noteContentRefresh(); }
             }
 
             onCardsRevisionChanged: {
                 if (livePreviewPacer.active)
-                    livePreviewPacer.noteTopologyChanged();
+                    livePreviewPacer.noteContentRefresh();
             }
 
             // Losing the keyboard means Hyprland has already handed focus back,
