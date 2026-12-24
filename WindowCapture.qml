@@ -16,6 +16,29 @@ ScreencopyView {
 
     required property var source
     property bool restarting: false
+    // What keeps a still of the window, shown while there is no capture;
+    // see stillsNeeded in Overview.qml.
+    property var keeper: null
+    property string stillKey: ""
+    readonly property var still: capture.keeper && capture.keeper.stills && capture.stillKey
+        ? capture.keeper.stills[capture.stillKey] || null : null
+    readonly property bool hasPicture: capture.hasContent || capture.still !== null
+
+    Image {
+        anchors.fill: parent
+        visible: !capture.hasContent && capture.still !== null
+        source: capture.still && !capture.hasContent ? capture.still.url : ""
+    }
+    Connections {
+        target: capture.keeper
+        ignoreUnknownSignals: true
+        function onStillsNeeded() {
+            var keeper = capture.keeper;
+            var key = capture.stillKey;
+            if (capture.hasContent && key && capture.width >= 1 && capture.height >= 1)
+                capture.grabToImage(function (result) { keeper.keepStill(key, result); });
+        }
+    }
     property int failures: 0
 
     captureSource: capture.restarting ? null : capture.source

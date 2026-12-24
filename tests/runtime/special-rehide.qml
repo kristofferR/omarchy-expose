@@ -38,6 +38,7 @@ Item {
     property var closingDeadToplevels: []
     property string keyboardScreenName: ""
     property var addedWorkspaces: []
+    property var stills: ({})
     property var animationReplay: null
     property var glideLandingTop: null
     property var glideLandingWorkspaces: ({})

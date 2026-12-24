@@ -886,6 +886,7 @@ Item {
         root.reorderTarget = null;
         root.animationReplay = null;
         root.addedWorkspaces = [];
+        root.stills = {};
         var blurRestoreInFlight = root.backgroundBlurReleasePhase === 1 && backgroundBlurSession.running;
         if (!blurRestoreInFlight)
             root.backgroundBlurReleasePhase = 0;
@@ -2360,11 +2361,26 @@ Item {
         return WindowModel.waylandFor(top);
     }
 
+    // Hyprland ends the capture of a window that moves to another
+    // workspace or gets another size, and the next takes a moment to start. A
+    // still of each window, taken before that happens, stands in meanwhile: the
+    // results of grabToImage by WindowModel.keyFor.
+    property var stills: ({})
+    signal stillsNeeded
+    function keepStill(key, result) {
+        if (!root.opened)
+            return;
+        var next = Object.assign({}, root.stills);
+        next[key] = result;
+        root.stills = next;
+    }
+
     function requestClose(top) {
         var wayland = WindowModel.waylandFor(top);
         if (!wayland || typeof wayland.close !== "function")
             return;
         root.animationReplay = null;
+        root.stillsNeeded();
         root.closingToplevels = root.closingToplevels.concat([top]);
         closingRelease.restart();
         // Sent after the captures have let go of the window.
@@ -4018,9 +4034,8 @@ Item {
                     return rect ? Qt.rect(offsetX + rect.x, offsetY + rect.y, rect.width, rect.height) : null;
                 });
             }
-            // A Repeater over a JS array rebuilds every delegate when the array
-            // is reassigned, and with it every screencopy capture and layer
-            // texture. Cards are therefore created from every window on this
+            // Building a card starts its screencopy capture and layer texture
+            // from nothing. Cards are therefore created from every window on this
             // screen and only hidden by the filter, and the list is reassigned
             // solely when its membership changes.
             readonly property var cardToplevelsSource: {
@@ -4033,8 +4048,8 @@ Item {
                 if (root.sameToplevels(overviewWindow.cardToplevels, overviewWindow.cardToplevelsSource))
                     return;
                 overviewWindow.cardToplevels = overviewWindow.cardToplevelsSource;
-                // The Repeater has rebuilt every card by now. Thumbnails look
-                // the new ones up once, not once for each card added or removed.
+                // The Repeater has its new cards by now. Thumbnails look
+                // them up once, not once for each card added or removed.
                 overviewWindow.cardsRevision++;
             }
 
@@ -4319,7 +4334,11 @@ Item {
 
                             Repeater {
                                 id: cardRepeater
-                                model: overviewWindow.cardToplevels
+                                // Keeps the cards, and their captures, of the
+                                // windows that stay.
+                                model: ScriptModel {
+                                    values: overviewWindow.cardToplevels
+                                }
                                 onItemAdded: function (index, item) {
                                     overviewWindow.cards[WindowModel.keyFor(item.modelData)] = item; // qmllint disable missing-property
                                 }

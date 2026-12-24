@@ -381,6 +381,7 @@ Ui.BorderSurface {
                 card.dragging = true;
                 cardMouse.suppressClick = true;
                 card.controller.draggedToplevel = card.modelData;
+                card.controller.stillsNeeded();
             }
             card.dragX = dx;
             card.dragY = dy;
@@ -501,7 +502,7 @@ Ui.BorderSurface {
                     spacing: 0
                     opacity: 0.45
                     // Translucent windows would show it through their capture.
-                    visible: !capture.hasContent
+                    visible: !capture.hasPicture
 
                     CardText {
                         Layout.fillWidth: true
@@ -546,6 +547,8 @@ Ui.BorderSurface {
                     // over; non-landing cards freeze during close to cut GPU churn.
                     WindowCapture {
                         id: capture
+                        keeper: card.controller
+                        stillKey: WindowModel.keyFor(card.modelData)
                         anchors.fill: parent
                         source: card.controller.captureSourceFor(card.modelData)
                         live: card.controller.livePreviews && card.controller.surfaceMounted && card.inLayout && !card.closingDead

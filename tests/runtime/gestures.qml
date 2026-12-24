@@ -57,6 +57,7 @@ Item {
     property var reorderTarget: null
     property var animationReplay: null
     property var addedWorkspaces: []
+    property var stills: ({})
     property bool backgroundBlurPrimed: false
     property bool backgroundBlurFailed: false
     property int backgroundBlurReleasePhase: 0
