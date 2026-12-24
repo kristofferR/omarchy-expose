@@ -25,6 +25,8 @@ TestCase {
 
     function init() {
         backdrop.blur = 0;
+        backdrop.blurStrength = 1;
+        backdrop.opacity = 1;
         backdrop.source = "";
     }
 
@@ -60,9 +62,13 @@ TestCase {
         var sharp = grabImage(backdrop);
         backdrop.blur = 20;
         tryCompare(backdrop, "ready", true);
-        var blurred = grabImage(backdrop);
-        verify(blurred.red(45, 30) > sharp.red(45, 30), "blur softens the black/white boundary");
-        compare(blurred.alpha(50, 30), 255);
+        if (multiEffectSupported()) {
+            var blurred = grabImage(backdrop);
+            var scale = blurred.width / backdrop.width;
+            verify(blurred.red(Math.round(45 * scale), Math.round(30 * scale)) > sharp.red(Math.round(45 * scale), Math.round(30 * scale)),
+                "blur softens the black/white boundary");
+            compare(blurred.alpha(Math.round(50 * scale), Math.round(30 * scale)), 255);
+        }
         backdrop.blur = 0;
         verify(grabImage(backdrop).equals(sharp), "turning blur off restores the wallpaper");
     }
@@ -101,15 +107,73 @@ TestCase {
         WallpaperBackdrop {}
     }
 
-    // The offscreen test platform draws no MultiEffect blur, so these
-    // checks run only where Qt renders on a GPU.
+    Component {
+        id: fadeHostComponent
+        Rectangle {
+            width: 100
+            height: 60
+            color: "#ffffff"
+            property alias backdrop: innerBackdrop
+
+            WallpaperBackdrop {
+                id: innerBackdrop
+                anchors.fill: parent
+                color: "#102030"
+            }
+        }
+    }
+
+    function test_fadingSharpWallpaperDoesNotDoubleBlendBaseColor() {
+        var host = createTemporaryObject(fadeHostComponent, testCase, {});
+        verify(host !== null);
+        host.backdrop.source = svg('<rect width="50" height="60" fill="white"/>', 100, 60);
+        tryCompare(host.backdrop, "ready", true);
+        host.backdrop.opacity = 0.5;
+        waitForRendering(host);
+        var image = grabImage(host);
+        var scale = image.width / host.width;
+        // Opaque white over white at 50% opacity must stay white (no dark base bleed).
+        verify(image.red(Math.round(25 * scale), Math.round(30 * scale)) >= 252,
+            "opaque wallpaper pixel does not darken from base fill double-blend");
+        // Transparent half still blends the dark base (#102030) at 50% over white (~136).
+        var transparentRed = image.red(Math.round(75 * scale), Math.round(30 * scale));
+        verify(transparentRed > 115 && transparentRed < 155,
+            "transparent wallpaper pixel still fades with the base color (got red=" + transparentRed + ")");
+    }
+
+    function test_fadingBlurredWallpaperDoesNotDoubleBlendBaseColor() {
+        if (!multiEffectSupported())
+            skip("blur is not rendered on this platform");
+        var host = createTemporaryObject(fadeHostComponent, testCase, {});
+        verify(host !== null);
+        host.backdrop.blur = 4;
+        host.backdrop.blurStrength = 0;
+        host.backdrop.source = svg('<rect width="50" height="60" fill="white"/>', 100, 60);
+        tryCompare(host.backdrop, "ready", true);
+        host.backdrop.opacity = 0.5;
+        waitForRendering(host);
+        var image = grabImage(host);
+        var scale = image.width / host.width;
+        verify(image.red(Math.round(25 * scale), Math.round(30 * scale)) >= 252,
+            "blurred wallpaper at blurStrength 0 does not darken from base fill double-blend");
+        var transparentRed = image.red(Math.round(75 * scale), Math.round(30 * scale));
+        verify(transparentRed > 115 && transparentRed < 155,
+            "transparent blurred wallpaper still fades with the base color (got red=" + transparentRed + ")");
+    }
+
+    // The offscreen test platform uses Qt's software renderer, which draws no
+    // MultiEffect blur, so these checks run only on a GPU-backed renderer.
+    function multiEffectSupported() {
+        return testCase.GraphicsInfo.api !== GraphicsInfo.Software
+            && testCase.GraphicsInfo.api !== GraphicsInfo.Null;
+    }
+
     function grabBlurred() {
+        if (!multiEffectSupported())
+            skip("blur is not rendered on this platform");
         tryCompare(backdrop, "ready", true);
         waitForRendering(backdrop);
-        var image = grabImage(backdrop);
-        if (Qt.colorEqual(image.pixel(60, 30), backdrop.color))
-            skip("blur is not rendered on this platform");
-        return image;
+        return grabImage(backdrop);
     }
 
     function test_blurKeepsTheDesktopCropAndScale() {

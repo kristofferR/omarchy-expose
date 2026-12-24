@@ -3776,7 +3776,6 @@ Item {
                 height: overviewWindow.layoutHeight
                 active: root.wallpaperBackdrop
                 visible: overviewWindow.surfaceConfigured || overviewWindow.backdropWarming
-                opacity: overviewWindow.surfaceActive ? root.glideCover : 1
                 onActiveChanged: {
                     overviewWindow.backdropWarmupArmed = false;
                     overviewWindow.backdropWarmupSynced = false;
@@ -3793,6 +3792,7 @@ Item {
                     source: wallpaperSource.source
                     blur: root.effectiveBackgroundBlur
                     blurStrength: overviewWindow.surfaceActive ? root.glideBackdrop : 1
+                    opacity: overviewWindow.surfaceActive ? root.glideCover : 1
                     // The screen's ratio, as the cached copy above uses: the window's can
                     // start at 1 and change once the compositor sends its scale.
                     pixelRatio: overviewWindow.modelData.devicePixelRatio

@@ -88,8 +88,9 @@ TestCase {
         compare(GlideMotion.coverOpacity(0, true), 0);
         compare(GlideMotion.coverOpacity(0.15, true), 1);
         // Closing keeps the windows covered until the previews have nearly landed.
-        compare(GlideMotion.coverOpacity(0.05, false), 1);
-        verify(GlideMotion.coverOpacity(0.02, false) < 1);
+        compare(GlideMotion.coverOpacity(0.02, false), 1);
+        compare(GlideMotion.coverOpacity(GlideMotion.coverClosingEdge, false), 1);
+        verify(GlideMotion.coverOpacity(GlideMotion.coverClosingEdge / 2, false) < 1);
         compare(GlideMotion.coverOpacity(0, false), 0);
     }
 
@@ -97,10 +98,18 @@ TestCase {
     // they never pop away with it.
     function test_backdropFadesBeforeTheCoverLeaves() {
         compare(GlideMotion.backdropStrength(1), 1);
+        compare(GlideMotion.backdropStrength(0), 0);
         verify(GlideMotion.backdropStrength(0.5) > 0.5 && GlideMotion.backdropStrength(0.5) < 1);
-        for (var progress = 0; progress <= 1; progress += 0.01)
-            if (GlideMotion.coverOpacity(progress, false) < 1)
+        var checkedMidFade = false;
+        for (var step = 0; step <= 1000; step++) {
+            var progress = step / 1000;
+            var cover = GlideMotion.coverOpacity(progress, false);
+            if (cover < 1)
                 compare(GlideMotion.backdropStrength(progress), 0);
+            if (cover > 0 && cover < 1)
+                checkedMidFade = true;
+        }
+        verify(checkedMidFade);
     }
 
     function test_titlesWaitForThePreviewsToLand() {

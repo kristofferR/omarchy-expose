@@ -85,8 +85,11 @@ function smoothstep(edge0, edge1, value) {
     return t * t * (3 - 2 * t);
 }
 
-// Below this progress a closing's cover starts to leave.
-var coverClosingEdge = 0.04;
+// Below this progress a closing's cover starts to leave. On the ease-out tail
+// of the closing curve, 0.008 still gives ~85 ms for the cover to fade out
+// while keeping landing previews within a couple of pixels of their desktop
+// borders so real windows do not peek out beside them.
+var coverClosingEdge = 0.008;
 
 // The backdrop that covers the desktop behind the previews. The previews are
 // opaque from the first frame and lie exactly on their windows, so the real

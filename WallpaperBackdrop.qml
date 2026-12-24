@@ -1,7 +1,7 @@
 import QtQuick
 import QtQuick.Effects
 
-Rectangle {
+Item {
     id: root
 
     property url source: ""
@@ -10,6 +10,9 @@ Rectangle {
     // blur's copies stay as they are whatever this is.
     property real blurStrength: 1
     property real pixelRatio: 1
+    // An opaque base also hides desktop windows while loading, for images
+    // with transparency, and when the wallpaper is missing or unreadable.
+    property color color: "#101315"
     readonly property bool sharpReady: wallpaper.status === Image.Ready
     readonly property bool blurReady: root.tilesReady === mirrors.count && mirrors.count > 0
     // Only decode the full-resolution sharp wallpaper once unblurred mode has
@@ -51,10 +54,14 @@ Rectangle {
         }
         root.tilesReady = ready;
     }
-    // An opaque base also hides desktop windows while loading, for images
-    // with transparency, and when the wallpaper is missing or unreadable.
-    color: "#101315"
     clip: true
+    readonly property bool softwareRenderer: GraphicsInfo.api === GraphicsInfo.Software
+    // Sharp mode draws baseFill and wallpaper as separate nodes; flatten them
+    // into one layer only while fading opacity so baseFill never double-blends
+    // through an opaque wallpaper. Blurred mode bakes baseFill into `padded`
+    // and hides the outer baseFill, so MultiEffect is already a single node
+    // (on Qt's software renderer MultiEffect draws nothing, so baseFill stays).
+    layer.enabled: wallpaper.visible && root.sharpReady && root.opacity > 0 && root.opacity < 1
 
     // Loaded only once laid out: an empty sourceSize would decode the
     // wallpaper at full resolution first, and opening would wait on that.
@@ -77,6 +84,13 @@ Rectangle {
     readonly property real bleed: root.showingBlur ? effect.blurMax : 0
     readonly property real blurTileWidth: root.width * root.blurScale
     readonly property real blurTileHeight: root.height * root.blurScale
+
+    Rectangle {
+        id: baseFill
+        anchors.fill: parent
+        color: root.color
+        visible: !effect.visible || root.softwareRenderer
+    }
 
     Image {
         id: wallpaper
@@ -107,6 +121,11 @@ Rectangle {
         width: root.blurTileWidth + 2 * root.bleed
         height: root.blurTileHeight + 2 * root.bleed
         visible: false
+
+        Rectangle {
+            anchors.fill: parent
+            color: root.color
+        }
 
         // The wallpaper in the middle, and a copy mirrored across each edge
         // and corner.
