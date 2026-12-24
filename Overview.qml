@@ -4259,27 +4259,6 @@ Item {
                         readonly property var windowLayout: GridLayout.computeLayout(
                             overviewArea.windowRatios, width, height, overviewArea.gap, Style.spacing.sm, root.windowFooterHeight)
 
-                        readonly property var reorderPlacementCache: ({ dragged: null, target: null, layout: null, result: null })
-
-                        function reorderPlacement(dragged, target) {
-                            var layout = overviewArea.windowLayout;
-                            var cache = overviewArea.reorderPlacementCache;
-                            if (cache.dragged === dragged && cache.target === target && cache.layout === layout)
-                                return cache.result;
-                            var draggedIndex = overviewWindow.screenToplevels.indexOf(dragged);
-                            var targetIndex = overviewWindow.screenToplevels.indexOf(target);
-                            var result = GridLayout.reorderMarker(
-                                overviewArea.windowRatios, layout,
-                                draggedIndex, targetIndex,
-                                overviewArea.width, overviewArea.height,
-                                overviewArea.gap, Style.spacing.sm, root.windowFooterHeight);
-                            cache.dragged = dragged;
-                            cache.target = target;
-                            cache.layout = layout;
-                            cache.result = result;
-                            return result;
-                        }
-
                         // Reactive window-space origin of cardLayer in Glide
                         // (where keyCatcher and cardLayer have identity
                         // transforms), avoiding N x mapToItem calls per frame.
@@ -4319,16 +4298,20 @@ Item {
                                     windowLayout: overviewArea.windowLayout
                                     previewBounds: overviewArea.previewBounds
                                     cardLayerOrigin: overviewArea.cardLayerOrigin
-                                    reorderPlacement: overviewArea.reorderPlacement
+                                    reorderDropTarget: dragHeld && reorderMarker.placement ? root.reorderTarget : null
                                 }
                                 }
 
-                            // Where a dragged card lands: beside or above/below the
-                            // card whose place it takes, matching the recomputed grid.
+                            // The marker and drop share one prediction. Pointer motion
+                            // within the same target leaves the binding untouched.
                             Rectangle {
                                 id: reorderMarker
                                 readonly property var placement: root.draggedToplevel && root.reorderTarget
-                                    ? overviewArea.reorderPlacement(root.draggedToplevel, root.reorderTarget)
+                                    ? GridLayout.reorderMarker(overviewArea.windowRatios, overviewArea.windowLayout,
+                                        overviewWindow.screenToplevels.indexOf(root.draggedToplevel),
+                                        overviewWindow.screenToplevels.indexOf(root.reorderTarget),
+                                        overviewArea.width, overviewArea.height, overviewArea.gap,
+                                        Style.spacing.sm, root.windowFooterHeight)
                                     : null
                                 readonly property bool horizontal: placement !== null
                                     && (placement.side === "top" || placement.side === "bottom")

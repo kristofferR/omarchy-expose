@@ -176,6 +176,7 @@ TestCase {
         fuzzyCompare(previewRatio(tall), 297 / 1102, 0.01);
         var hairline = GridLayout.previewRect(0.0001, true, null, display, padding, footer);
         verify(inside(hairline));
+        fuzzyCompare(previewRatio(hairline), 0.0001, 0.000001);
     }
 
     // A wide horizontal strip stacks beneath adjacent shorter cards inside the
@@ -206,30 +207,41 @@ TestCase {
         // On a 16:9 display the stack also enlarges every normal window.
         var standard = GridLayout.computeLayout(ratios, 1900, 850, 32, padding, footer);
         verify(standard[4].width > 550, "normal card enlarged by row-level stacking: " + standard[4].width);
+    }
 
+    function test_stripsChooseTheirNeighboursIndependently() {
         // Single-neighbor stacking wins when adding a taller neighbor would inflate height.
         var singleNeighbor = GridLayout.computeLayout([1.6, 13, 0.8, 1.6, 0.8], 4080, 850, 32, padding, footer);
         verify(singleNeighbor[0].y + singleNeighbor[0].height < singleNeighbor[1].y, "card 0 stacks above strip 1");
         verify(singleNeighbor[1].x + singleNeighbor[1].width < singleNeighbor[2].x, "taller card 2 stays beside stack");
         verify(singleNeighbor[0].width > 850, "single-neighbor stack beats flat scale: " + singleNeighbor[0].width);
 
-        // Per-strip height capping lets one strip take a single card while
-        // another strip takes two in the same layout.
-        var perStrip = GridLayout.computeLayout([13, 1.25, 0.7, 1, 4], 1900, 850, 32, padding, footer);
+        // Only the thinner strip has room for the taller middle card.
+        var perStrip = GridLayout.computeLayout([4, 1.25, 0.7, 1, 13], 1900, 850, 32, padding, footer);
         verify(perStrip[1].y + perStrip[1].height < perStrip[0].y, "card 1 stacks alone above strip 0");
         verify(perStrip[2].y + perStrip[2].height < perStrip[4].y && perStrip[3].y + perStrip[3].height < perStrip[4].y,
             "cards 2 and 3 stack above strip 4");
         verify(perStrip[0].width > 900, "per-strip stacking enlarges cards: " + perStrip[0].width);
 
-        // Strips without eligible neighbors do not consume the per-strip mask budget.
+        // A useful stack can coexist with strips that stay flat.
         var unstackableStrips = GridLayout.computeLayout([3, 1.6, 0.8, 1.8, 13, 3, 3, 3], 1280, 950, 32, padding, footer);
-        verify(unstackableStrips[4].width > 480, "independent masks still apply beside unstackable strips: " + unstackableStrips[4].width);
+        verify(unstackableStrips[4].width > 480);
+
+        // Both strips could take a neighbour, but only the second should.
+        var mixed = GridLayout.computeLayout([3, 1.6, 0.4, 13, 1.6], 4080, 962, 32, padding, footer);
+        verify(mixed[0].x + mixed[0].width < mixed[1].x);
+        fuzzyCompare(mixed[4].y + mixed[4].height + 32, mixed[3].y, 0.001);
+        verify(mixed[1].width > 830);
 
         // Exact tier widths in row splitting find stacked multi-row splits.
         var multiRowStack = GridLayout.computeLayout([4, 0.8, 0.8, 0.4, 13], 1900, 1046, 32, padding, footer);
         verify(multiRowStack[1].y + multiRowStack[1].height < multiRowStack[0].y, "cards 1 and 2 stack above strip 0");
         verify(multiRowStack[4].width > 1000, "exact row splitting finds larger stacked scale: " + multiRowStack[4].width);
+    }
 
+    function test_reorderMarkerFollowsStackedCards() {
+        var ratios = [777 / 958, 1718 / 130, 927 / 958, 297 / 1102, 2029 / 1102];
+        var ultrawide = GridLayout.computeLayout(ratios, 4080, 962, 32, padding, footer);
         // Dropping strip 1 onto cards already stacked above it is a no-op; dropping
         // it onto card 4 signals a bottom stack, and swapping 0 onto 2 signals right.
         compare(GridLayout.reorderMarker(ratios, ultrawide, 1, 0, 4080, 962, 32, padding, footer), null);
@@ -253,11 +265,19 @@ TestCase {
         var levelMarker = GridLayout.reorderMarker(levelRatios, levelLayout, 0, 1, 1900, 950, 32, padding, footer);
         compare(levelMarker.side, "bottom");
         verify(levelMarker.rect.y + levelMarker.rect.height < 200, "marker anchors on recomputed seam when centers start equal: " + (levelMarker.rect.y + levelMarker.rect.height));
-        var epsRatios = [0.3, 13, 0.4, 0.4];
+        var epsRatios = [0.3, 12, 0.4, 0.4];
         var epsLayout = GridLayout.computeLayout(epsRatios, 1280, 750, 32, padding, footer);
-        var epsMarker = GridLayout.reorderMarker(epsRatios, epsLayout, 1, 3, 1280, 750, 32, padding, footer);
+        var epsMarker = GridLayout.reorderMarker(epsRatios, epsLayout, 0, 1, 1280, 750, 32, padding, footer);
         compare(epsMarker.side, "bottom");
-        verify(epsMarker.rect.x < 300, "marker uses 0.5 px tolerance instead of float noise: " + epsMarker.rect.x);
+        verify(epsMarker.rect.y < 100, "nearly level centers use the new gap");
+    }
+
+    function test_reorderMarkerAvoidsUnrelatedCards() {
+        var ratios = [13, 3, 1.6, 0.27];
+        var layout = GridLayout.computeLayout(ratios, 1900, 850, 32, padding, footer);
+        var marker = GridLayout.reorderMarker(ratios, layout, 0, 2, 1900, 850, 32, padding, footer);
+        compare(marker.side, "bottom");
+        compare(marker.rect, layout[2], "the future gap crosses card 1, so mark card 2's current edge");
     }
 
     // Flat rows win whenever stacking would shrink the cards or only tall cards sit beside the strip.
