@@ -57,6 +57,7 @@ Item {
     property var reorderTarget: null
     property var animationReplay: null
     property var addedWorkspaces: []
+    property real gestureLag: 0
     property bool backgroundBlurPrimed: false
     property bool backgroundBlurFailed: false
     property int backgroundBlurReleasePhase: 0
@@ -314,7 +315,8 @@ Item {
             compare(root.motionProgress, 0);
             root.glideCapturesWaiting = 0;
             tryCompare(root, "glideGateActive", false);
-            fuzzyCompare(root.motionProgress, 0.5, 0.001);
+            verify(root.motionProgress < 0.1);
+            tryVerify(function () { return Math.abs(root.motionProgress - 0.5) < 0.001; });
             move("3-up", 240);
             rest();
             lift("3-up", false);
@@ -333,7 +335,8 @@ Item {
             root.surfacesConfigured = true;
             // Reactive gate releases synchronously without waiting for another vsync.
             compare(root.glideGateActive, false);
-            fuzzyCompare(root.motionProgress, 0.5, 0.001);
+            verify(root.motionProgress < 0.1);
+            tryVerify(function () { return Math.abs(root.motionProgress - 0.5) < 0.001; });
             move("3-up", 240);
             rest();
             lift("3-up", false);

@@ -7,7 +7,7 @@ test_dir=$(mktemp -d)
 trap 'rm -rf "$test_dir"' EXIT
 
 functions=(
-  runGesture beginGestureTrack updateGestureTrack applyGestureTrack endGestureTrack releaseGestureTrack
+  runGesture beginGestureTrack updateGestureTrack applyGestureTrack endGestureTrack releaseGestureTrack startGestureCatchUp stopGestureCatchUp
   open openOverview showOverview switchOverviewMode runCornerAction payloadOptions appKeysFor showsOverviewMode
   requestedBackgroundBlur stopBackgroundBlurSession syncBackgroundBlurResident sendBackgroundBlurCommand requestBackgroundBlurOpen requestBackgroundBlurClose
   prepareOpenSurface animateMotionTo previewAnimation completeMotion stopGlideGate checkGlideGate
@@ -15,7 +15,7 @@ functions=(
   isOnScreen toplevelsOnScreen toplevelsForScreen
 )
 handlers=(onAnimationReplayChanged)
-objects=(gestureTrackTimeout overviewMotionAnimation glideGate animationReplayPause animationReplayReturn)
+objects=(gestureTrackTimeout gestureCatchUp overviewMotionAnimation glideGate animationReplayPause animationReplayReturn)
 
 # Functions, handlers, and objects are found by the four-space indent of the root item's members.
 extract_function() {

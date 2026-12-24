@@ -330,6 +330,7 @@ Item {
 
     function beginGestureTrack(slot, opening) {
         root.animationReplay = null;
+        root.stopGestureCatchUp();
         root.gestureTrack = { slot: slot, opening: opening, progress: opening ? 0 : 1, velocity: 0, samples: 0, time: -1, timedProgress: 0 };
         gestureTrackTimeout.restart();
     }
@@ -370,7 +371,38 @@ Item {
             return;
         overviewMotionAnimation.stop();
         // Short of settled, so the cards keep their motion until the fingers lift.
-        root.motionProgress = Math.min(0.998, track.progress);
+        root.motionProgress = Math.max(0, Math.min(0.998, track.progress - root.gestureLag));
+    }
+
+    // How far the overview is behind the fingers. It can only start once
+    // its surface is up and the windows are captured, and a quick swipe is
+    // nearly over by then; standing at the fingers at once was a jump from
+    // closed to open. It closes the distance softly instead.
+    property real gestureLag: 0
+    FrameAnimation {
+        id: gestureCatchUp
+        property real from: 0
+        property real done: 0
+        running: false
+        onTriggered: {
+            // A slow frame must not swallow the movement it was meant to show.
+            gestureCatchUp.done = Math.min(1, gestureCatchUp.done + Math.min(gestureCatchUp.frameTime, 0.034) / 0.26);
+            var left = 1 - gestureCatchUp.done;
+            root.gestureLag = gestureCatchUp.from * left * left * left;
+            if (gestureCatchUp.done >= 1 || !root.gestureTrack)
+                root.stopGestureCatchUp();
+            root.applyGestureTrack();
+        }
+    }
+    function startGestureCatchUp() {
+        gestureCatchUp.from = Math.max(0, root.gestureTrack.progress - root.motionProgress);
+        gestureCatchUp.done = 0;
+        root.gestureLag = gestureCatchUp.from;
+        gestureCatchUp.restart();
+    }
+    function stopGestureCatchUp() {
+        gestureCatchUp.stop();
+        root.gestureLag = 0;
     }
 
     // Without a time, when Hyprland never said the fingers lifted, they count
@@ -1346,6 +1378,7 @@ Item {
                 root.slideMotionDirection = String(root.slideDirection["in"]);
             root.motionTarget = 1;
             root.motionEpoch++;
+            root.startGestureCatchUp();
             root.applyGestureTrack();
             return;
         }
