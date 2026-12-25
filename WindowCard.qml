@@ -385,7 +385,6 @@ Ui.BorderSurface {
                 card.dragging = true;
                 cardMouse.suppressClick = true;
                 card.controller.draggedToplevel = card.modelData;
-                card.controller.stillsNeeded();
             }
             card.dragX = dx;
             card.dragY = dy;
@@ -553,6 +552,8 @@ Ui.BorderSurface {
                         id: capture
                         keeper: card.controller
                         stillKey: WindowModel.keyFor(card.modelData)
+                        stillAllowed: !card.offScreen
+                        stillSize: Qt.size(Math.round(previewFrame.width), Math.round(previewFrame.height))
                         anchors.fill: parent
                         source: card.controller.captureSourceFor(card.modelData)
                         live: card.controller.livePreviews && card.controller.surfaceMounted && card.inLayout && !card.closingDead

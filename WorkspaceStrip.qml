@@ -295,6 +295,8 @@ Item {
                                     WindowCapture {
                                         keeper: strip.controller
                                         stillKey: WindowModel.keyFor(thumbWindow.modelData)
+                                        stillAllowed: !WindowModel.isOffScreen(thumbWindow.modelData, strip.controller.monitorPlaces)
+                                        stillSize: Qt.size(Math.round(thumbWindow.width * 2), Math.round(thumbWindow.height * 2))
                                         source: strip.controller.captureSourceFor(thumbWindow.modelData)
                                         live: strip.controller.livePreviews && strip.controller.opened
                                     }

@@ -58,6 +58,7 @@ Item {
     property var animationReplay: null
     property var addedWorkspaces: []
     property var stills: ({})
+    function clearStills() { root.stills = {}; }
     property bool backgroundBlurPrimed: false
     property bool backgroundBlurFailed: false
     property int backgroundBlurReleasePhase: 0

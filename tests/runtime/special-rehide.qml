@@ -39,6 +39,7 @@ Item {
     property string keyboardScreenName: ""
     property var addedWorkspaces: []
     property var stills: ({})
+    function clearStills() { root.stills = {}; }
     property var animationReplay: null
     property var glideLandingTop: null
     property var glideLandingWorkspaces: ({})
