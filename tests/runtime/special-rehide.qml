@@ -45,6 +45,7 @@ Item {
     // From the gestures that follow the fingers, which open() and startDismiss() release.
     property var gestureTrack: null
     function releaseGestureTrack() {}
+    function stopGestureCatchUp() {}
     QtObject { id: gestureTrackTimeout; function stop() {} }
     function payloadOptions() { return {}; }
     function appKeysFor() { return []; }

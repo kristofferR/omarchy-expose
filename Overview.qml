@@ -323,15 +323,14 @@ Item {
     }
 
     // The gesture the overview follows while the fingers are down, as
-    // { slot, opening, progress, velocity, samples, time, timedProgress }; see
-    // Gestures.js. The time is Hyprland's, of the movement the speed was last
-    // measured at, and timedProgress is where the fingers stood then.
+    // { slot, opening, distance, reversingAt, progress, velocity, samples, time, timedProgress };
+    // see Gestures.js. The time is Hyprland's, of the movement the speed was
+    // last measured at, and timedProgress is where the fingers stood then.
     property var gestureTrack: null
 
     function beginGestureTrack(slot, opening) {
         root.animationReplay = null;
-        root.stopGestureCatchUp();
-        root.gestureTrack = { slot: slot, opening: opening, progress: opening ? 0 : 1, velocity: 0, samples: 0, time: -1, timedProgress: 0 };
+        root.gestureTrack = { slot: slot, opening: opening, distance: 0, reversingAt: -1, progress: opening ? 0 : 1, velocity: 0, samples: 0, time: -1, timedProgress: 0 };
         gestureTrackTimeout.restart();
     }
 
@@ -340,7 +339,8 @@ Item {
         if (!track || track.slot !== slot)
             return;
         gestureTrackTimeout.restart();
-        var progress = Gestures.progressFor(distance, track.opening);
+        var rawDistance = Number(distance);
+        var progress = Gestures.progressFor(rawDistance, track.opening);
         var elapsed = time - track.time;
         if (track.time < 0 || elapsed < 0) {
             // Nothing to measure from yet, or Hyprland's clock started over.
@@ -354,7 +354,29 @@ Item {
                 ? 0.6 * velocity + 0.4 * track.velocity : velocity;
             track.samples++;
         }
+        var previousDistance = track.distance;
+        if (isFinite(rawDistance)) {
+            track.distance = rawDistance;
+            if (rawDistance < previousDistance)
+                track.reversingAt = Date.now();
+            else if (rawDistance > previousDistance)
+                track.reversingAt = -1;
+        }
         track.progress = progress;
+        if (gestureCatchUp.running && isFinite(rawDistance)) {
+            if (rawDistance < previousDistance) {
+                root.gestureLag = Math.min(root.gestureLag, progress);
+                if (root.gestureLag <= 0.001) {
+                    root.stopGestureCatchUp();
+                } else {
+                    gestureCatchUp.from = root.gestureLag;
+                    gestureCatchUp.done = 0;
+                    gestureCatchUp.pauseRemaining = Gestures.restTime / 1000;
+                }
+            } else if (rawDistance > previousDistance) {
+                gestureCatchUp.pauseRemaining = 0;
+            }
+        }
         // Movements with one timestamp count toward the next one's speed.
         if (elapsed !== 0) {
             track.time = time;
@@ -383,25 +405,44 @@ Item {
         id: gestureCatchUp
         property real from: 0
         property real done: 0
+        property real pauseRemaining: 0
         running: false
         onTriggered: {
+            if (!root.gestureTrack) {
+                root.stopGestureCatchUp();
+                return;
+            }
             // A slow frame must not swallow the movement it was meant to show.
-            gestureCatchUp.done = Math.min(1, gestureCatchUp.done + Math.min(gestureCatchUp.frameTime, 0.034) / 0.26);
+            var dt = Math.min(gestureCatchUp.frameTime, 0.034);
+            if (gestureCatchUp.pauseRemaining > 0) {
+                gestureCatchUp.pauseRemaining = Math.max(0, gestureCatchUp.pauseRemaining - dt);
+                return;
+            }
+            gestureCatchUp.done = Math.min(1, gestureCatchUp.done + dt / 0.26);
             var left = 1 - gestureCatchUp.done;
             root.gestureLag = gestureCatchUp.from * left * left * left;
-            if (gestureCatchUp.done >= 1 || !root.gestureTrack)
+            if (gestureCatchUp.done >= 1)
                 root.stopGestureCatchUp();
             root.applyGestureTrack();
         }
     }
     function startGestureCatchUp() {
-        gestureCatchUp.from = Math.max(0, root.gestureTrack.progress - root.motionProgress);
+        var lag = Math.max(0, root.gestureTrack.progress - root.motionProgress);
+        if (lag <= 0.001 || Style.reduceMotion) {
+            root.stopGestureCatchUp();
+            return;
+        }
+        gestureCatchUp.from = lag;
         gestureCatchUp.done = 0;
-        root.gestureLag = gestureCatchUp.from;
+        var reverseElapsed = root.gestureTrack.reversingAt >= 0 ? Date.now() - root.gestureTrack.reversingAt : Gestures.restTime;
+        gestureCatchUp.pauseRemaining = reverseElapsed >= 0 && reverseElapsed < Gestures.restTime
+            ? (Gestures.restTime - reverseElapsed) / 1000 : 0;
+        root.gestureLag = lag;
         gestureCatchUp.restart();
     }
     function stopGestureCatchUp() {
         gestureCatchUp.stop();
+        gestureCatchUp.pauseRemaining = 0;
         root.gestureLag = 0;
     }
 
@@ -419,22 +460,19 @@ Item {
             root.dismiss();
             return;
         }
-        root.gestureTrack = null;
-        gestureTrackTimeout.stop();
-        // An opening still on its way to the screen animates in by itself.
-        if (root.opened && root.surfaceMounted && !root.glideGateActive)
-            root.animateMotionTo(1);
+        root.releaseGestureTrack();
     }
 
-    // Stops following a gesture without finishing it the fingers' way: when
-    // something else takes over the overview, it settles back open from
-    // wherever the fingers left it. An opening still on its way to the
+    // Stops following a gesture and settles the overview back open from
+    // wherever the fingers left it, both when the fingers lift to open and
+    // when something else takes over. An opening still on its way to the
     // screen animates in by itself.
     function releaseGestureTrack() {
         if (!root.gestureTrack)
             return;
         root.gestureTrack = null;
         gestureTrackTimeout.stop();
+        root.stopGestureCatchUp();
         if (root.opened && root.surfaceMounted && !root.glideGateActive)
             root.animateMotionTo(1);
     }
@@ -990,6 +1028,7 @@ Item {
         var followed = !!root.gestureTrack;
         root.gestureTrack = null;
         gestureTrackTimeout.stop();
+        root.stopGestureCatchUp();
         if ((root.opened || root.openingPending) && root.surfaceMounted && !root.closingCardToplevels) {
             var heldWorkspaces = Object.create(null);
             var heldCards = Object.create(null);
