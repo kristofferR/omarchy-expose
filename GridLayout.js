@@ -233,7 +233,7 @@ function improveGrid(grid, cards, stacks, width, height, gap, margin, chrome, un
     }
 }
 
-// Centre each row. Cards above a strip share a baseline just above it.
+// Centre cards and whole stacks on the same horizontal line in each row.
 function compose(rows, width, height, gap) {
     var total = -gap;
     for (var r = 0; r < rows.length; r++) {
@@ -256,10 +256,10 @@ function compose(rows, width, height, gap) {
         var x = (width - line.width) / 2;
         for (var col = 0; col < line.length; col++) {
             var slot = line[col];
-            var space = line.height - slot.height;
+            var slotY = y + (line.height - slot.height) / 2;
             if (slot.strip) {
                 var strip = slot.strip;
-                var stripY = y + space / 2 + slot.height - strip.height;
+                var stripY = slotY + slot.height - strip.height;
                 place(strip, x + (slot.width - strip.width) / 2, stripY);
                 var left = x + (slot.width - slot.topWidth) / 2;
                 for (var t = 0; t < slot.above.length; t++) {
@@ -268,7 +268,7 @@ function compose(rows, width, height, gap) {
                     left += card.width + gap;
                 }
             } else {
-                place(slot, x, y + space * ((slot.index + rowIndex) % 3) / 2);
+                place(slot, x, slotY);
             }
             x += slot.width + gap;
         }
@@ -399,9 +399,8 @@ function centredBeside(a, b) {
 }
 
 // Index of the nearest card from currentIndex in direction (dx, dy), or -1.
-// Rows align cards of different heights to the top, middle, or bottom, so Up
-// and Down skip a card that shares the current card's row (either centre
-// inside the other's vertical span) even when its centre is higher or lower.
+// Up and Down skip side-by-side cards, even when a stack puts their
+// centres at different heights.
 function neighbourIndex(layout, currentIndex, dx, dy) {
     if (!layout || !layout[currentIndex])
         return -1;

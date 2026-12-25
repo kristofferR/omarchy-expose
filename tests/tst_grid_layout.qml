@@ -115,6 +115,14 @@ TestCase {
         verify(rects[2].y > rects[0].y, "2 is below 0");
     }
 
+    function test_landscapeCardsStayLevelBesideATallWindow() {
+        var ratios = [744 / 469, 1651 / 619, 893 / 469, 364 / 1102, 2029 / 1102];
+        var rects = GridLayout.computeLayout(ratios, 4088, 960, 32, 4, footer);
+        compare(rects.length, ratios.length);
+        for (var i = 0; i < rects.length; i++)
+            fuzzyCompare(rects[i].y + rects[i].height / 2, 480, 0.001);
+    }
+
     // An uneven split fills the upper rows first.
     function test_upperRowsFillFirst() {
         var rects = GridLayout.computeLayout([1.6, 1.6, 1.6], 900, 900, gap, padding, footer);
