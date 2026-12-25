@@ -54,6 +54,10 @@ TestCase {
         compare(Schema.read(null, "workspaceSwipeSpeed"), 100);
         compare(Schema.normalize("workspaceSwipeSpeed", 500, 100), 200);
         compare(Schema.read(null, "pauseWorkspaceSwipes"), false);
+        compare(Schema.read(null, "swipeWorkspacesInOverview"), false);
+        compare(Schema.normalize("swipeWorkspacesInOverview", true, false), true);
+        compare(Schema.parseIpc("swipeWorkspacesInOverview", "on"), { value: true });
+        compare(Schema.parseIpc("swipeWorkspacesInOverview", "off"), { value: false });
     }
 
     // A cell has what is stored for it, or Omarchy's gesture where Omarchy
@@ -81,7 +85,9 @@ TestCase {
         compare(Gestures.helperArgumentFor("4-side", "omarchy-switch-workspace", "on", omarchy, false), "4-side:4:side:omarchy-3-side:take");
         compare(Gestures.helperArgumentFor("3-side", "omarchy-switch-workspace", "on", omarchy, false), "3-side:3:side:probe");
         compare(Gestures.helperArgumentFor("3-side", "omarchy-switch-workspace", "on", omarchy, true), "3-side:3:side:omarchy-3-side:take");
-        compare(Gestures.helperArgumentFor("4-side", "workspaces", "on", omarchy, true), "4-side:4:side:on:take");
+        compare(Gestures.helperArgumentFor("3-side", "omarchy-switch-workspace", "on", omarchy, false, true), "3-side:3:side:omarchy-3-side:take");
+        compare(Gestures.helperArgumentFor("4-side", "omarchy-move-window", "on", omarchy, false, true), "4-side:4:side:probe");
+        compare(Gestures.helperArgumentFor("4-side", "workspaces", "on", omarchy, true, true), "4-side:4:side:on:take");
         compare(Gestures.helperArgumentFor("4-up", "all-windows", "follow", [], false), "4-up:4:up:follow");
         compare(Gestures.helperArgumentFor("4-pinch", "off", "on", omarchy, false), "4-pinch:4:pinchout:probe");
     }
@@ -139,5 +145,82 @@ TestCase {
         verify(Gestures.followsFingers("all-windows"));
         verify(Gestures.followsFingers("app-windows"));
         verify(!Gestures.followsFingers("desktop"));
+    }
+
+    function test_workspaceSwipeParsingAndSideSlots() {
+        verify(Gestures.isSideSlot("3-side"));
+        verify(Gestures.isSideSlot("4-side"));
+        verify(!Gestures.isSideSlot("3-up"));
+        compare(Gestures.parseWorkspaceSwipe("3-side:0"), { slot: "3-side", invert: false });
+        compare(Gestures.parseWorkspaceSwipe("4-side:1"), { slot: "4-side", invert: true });
+        compare(Gestures.parseWorkspaceSwipe("3-up:1"), null);
+        compare(Gestures.parseWorkspaceSwipe("3-side:2"), null);
+        compare(Gestures.parseWorkspaceSwipe("3-side"), null);
+    }
+
+    function test_workspaceSwipeProgressAndBoundaryResistance() {
+        compare(Gestures.workspaceProgressFor(-150, true, true), -0.5);
+        compare(Gestures.workspaceProgressFor(150, true, true), 0.5);
+        compare(Gestures.workspaceProgressFor(-600, true, true), -1);
+        compare(Gestures.workspaceProgressFor(600, true, true), 1);
+        // Boundary resistance stays small, strictly within maxBounce, and matches sign.
+        var leftEdge = Gestures.workspaceProgressFor(-300, false, true);
+        verify(leftEdge < 0 && leftEdge > -Gestures.maxBounce, "left boundary resists: " + leftEdge);
+        var rightEdge = Gestures.workspaceProgressFor(300, true, false);
+        verify(rightEdge > 0 && rightEdge < Gestures.maxBounce, "right boundary resists: " + rightEdge);
+        compare(Gestures.workspaceProgressFor(0, false, false), 0);
+    }
+
+    function test_workspaceSwipeCommitDecisions() {
+        compare(Gestures.workspaceSwipeCommit(-0.6, 0, false, true, true), -1);
+        compare(Gestures.workspaceSwipeCommit(-0.4, 0, false, true, true), 0);
+        compare(Gestures.workspaceSwipeCommit(0.6, 0, false, true, true), 1);
+        compare(Gestures.workspaceSwipeCommit(0.4, 0, false, true, true), 0);
+        // Flicks commit short of halfway.
+        compare(Gestures.workspaceSwipeCommit(-0.15, -2.5, false, true, true), -1);
+        compare(Gestures.workspaceSwipeCommit(0.15, 2.5, false, true, true), 1);
+        // An opposing flick cancels back to 0 even past halfway.
+        compare(Gestures.workspaceSwipeCommit(-0.7, 2.5, false, true, true), 0);
+        compare(Gestures.workspaceSwipeCommit(0.7, -2.5, false, true, true), 0);
+        // Boundaries and cancellations always return to 0.
+        compare(Gestures.workspaceSwipeCommit(-0.8, -3.0, false, false, true), 0);
+        compare(Gestures.workspaceSwipeCommit(0.8, 3.0, false, true, false), 0);
+        compare(Gestures.workspaceSwipeCommit(-0.9, -3.0, true, true, true), 0);
+        // Non-interactive resolution.
+        compare(Gestures.workspaceSwipeNonInteractiveCommit(-20, false, true, true), -1);
+        compare(Gestures.workspaceSwipeNonInteractiveCommit(20, false, true, true), 1);
+        compare(Gestures.workspaceSwipeNonInteractiveCommit(-20, true, true, true), 0);
+        compare(Gestures.workspaceSwipeNonInteractiveCommit(-20, false, false, true), 0);
+        compare(Gestures.workspaceSwipeNonInteractiveCommit(0.2, false, true, true), 0);
+    }
+
+    function test_workspaceSwipeNeighborOrderingAndInvert() {
+        var list = [{ id: 1, name: "1" }, { id: 2, name: "2" }, { id: 4, name: "4" }];
+        // Hyprland default (invert = true): swipe left -> next, swipe right -> prev.
+        compare(Gestures.workspaceSwipeNeighbor(list, 2, -1, true).id, 4);
+        compare(Gestures.workspaceSwipeNeighbor(list, 2, 1, true).id, 1);
+        compare(Gestures.workspaceSwipeNeighbor(list, 4, -1, true), null);
+        compare(Gestures.workspaceSwipeNeighbor(list, 1, 1, true), null);
+        // Omarchy / non-inverted (invert = false): swipe left -> prev, swipe right -> next.
+        compare(Gestures.workspaceSwipeNeighbor(list, 2, -1, false).id, 1);
+        compare(Gestures.workspaceSwipeNeighbor(list, 2, 1, false).id, 4);
+        compare(Gestures.workspaceSwipeNeighbor(list, 1, -1, false), null);
+        compare(Gestures.workspaceSwipeNeighbor(list, 4, 1, false), null);
+        // Missing active workspace yields null.
+        compare(Gestures.workspaceSwipeNeighbor(list, 99, -1, true), null);
+    }
+
+    function test_sharedVelocityTracker() {
+        var tracker = Gestures.newVelocityTracker(0);
+        Gestures.recordVelocity(tracker, 0.1, 1000);
+        compare(tracker.velocity, 0);
+        Gestures.recordVelocity(tracker, 0.3, 1050);
+        fuzzyCompare(tracker.velocity, 4.0, 0.001);
+        fuzzyCompare(Gestures.liftVelocity(tracker, 1080), 4.0, 0.001);
+        compare(Gestures.liftVelocity(tracker, 1200), 0);
+        compare(Gestures.liftVelocity(tracker, undefined), 0);
+        // Clock wrap resets velocity instead of reporting a bogus flick.
+        Gestures.recordVelocity(tracker, 0.35, 10);
+        compare(tracker.velocity, 0);
     }
 }

@@ -26,6 +26,13 @@ Ui.BorderSurface {
     property var workspaceStrip: null
     // The display this card is drawn on, which Glide finds the window's place on.
     property string screenName: ""
+    // Adjacent page placement during a horizontal workspace swipe on this grid.
+    property var adjacentSlots: ({})
+    property var adjacentWindowLayout: []
+    property bool swipeActive: false
+    property int swipeSide: 0
+    property real swipeProgress: 0
+    property real swipePageWidth: 0
     // Optional cached window-space origin of cardLayer, avoiding per-frame
     // mapToItem calls during Glide animations.
     property var cardLayerOrigin: null
@@ -33,12 +40,35 @@ Ui.BorderSurface {
     property var reorderDropTarget: null
     // The window's capture, which workspace thumbnails draw from too.
     readonly property alias captureItem: captureLayer
-    // Position in the filtered list; -1 hides the card.
+    // Position in the filtered list; -1 hides the card. Kept strictly to the
+    // logical current page so WorkspaceStrip's captureItemFor() never churns
+    // thumbnail capture loaders while a workspace swipe reverses.
     readonly property int slot: {
         var slot = card.screenSlots[WindowModel.keyFor(modelData)];
         return slot === undefined ? -1 : slot;
     }
     readonly property bool inLayout: slot >= 0
+    readonly property int swipeSlot: {
+        if (!card.swipeActive)
+            return -1;
+        var slot = card.adjacentSlots[WindowModel.keyFor(modelData)];
+        return slot === undefined ? -1 : slot;
+    }
+    readonly property var swipeIncomingRect: card.swipeSlot >= 0 ? card.adjacentWindowLayout[card.swipeSlot] : null
+    readonly property bool swipeVisible: card.swipeActive && card.swipeSlot >= 0
+    readonly property bool swipeGeometryLocked: Boolean(card.controller.workspaceSwipeGeometryLocked)
+        && String(card.controller.workspaceSwipeGridScreen || "") === card.screenName
+    readonly property real swipeTranslateX: {
+        if (!card.swipeActive)
+            return 0;
+        if (card.inLayout && card.swipeIncomingRect)
+            return 0;
+        if (card.inLayout)
+            return card.swipeProgress * card.swipePageWidth;
+        if (card.swipeIncomingRect && card.swipeSide !== 0)
+            return (card.swipeProgress - card.swipeSide) * card.swipePageWidth;
+        return 0;
+    }
     // The close button is its own hover target, so the pointer is on the
     // card while it is on that too.
     property bool closeHovered: false
@@ -95,9 +125,29 @@ Ui.BorderSurface {
         return ring;
     }
     readonly property color currentColor: Style.selectedStateColor(Commons.Color.menu.text, Commons.Color.accent)
-    // An excluded card keeps its last rectangle, so it neither
-    // animates toward the origin nor flies back in from it.
-    readonly property var packedRectSource: inLayout ? card.windowLayout[slot] : null
+    // An excluded card keeps its last rectangle, so it neither animates toward
+    // the origin nor flies back in from it. During a workspace swipe, a window
+    // on both pages (pinned) interpolates between its two slots with a single
+    // card and capture, while incoming cards take their adjacent-page slot.
+    readonly property var packedRectSource: {
+        if (card.inLayout && card.swipeIncomingRect) {
+            var from = card.windowLayout[card.slot];
+            var to = card.swipeIncomingRect;
+            if (from && to) {
+                var t = Math.min(1, Math.abs(card.swipeProgress));
+                return Qt.rect(
+                    from.x + (to.x - from.x) * t,
+                    from.y + (to.y - from.y) * t,
+                    from.width + (to.width - from.width) * t,
+                    from.height + (to.height - from.height) * t);
+            }
+        }
+        if (card.inLayout)
+            return card.windowLayout[card.slot];
+        if (card.swipeIncomingRect)
+            return card.swipeIncomingRect;
+        return null;
+    }
     property var packedRect: Qt.rect(0, 0, 1, 1)
     readonly property var previewRect: card.controller.previewRectFor(modelData, packedRect, card.previewBounds, Style.spacing.sm, card.controller.windowFooterHeight)
     // Glide flies every preview to its grid slot; Quick Look opened in
@@ -124,7 +174,7 @@ Ui.BorderSurface {
     readonly property bool canDragToStrip: card.workspaceStrip !== null && card.controller.dragToWorkspaces
         && !WindowModel.isPinned(modelData)
     readonly property bool canDrag: (card.canDragToStrip || card.controller.reorderWindows)
-        && card.controller.motionSettled && !card.previewOnThisScreen
+        && card.controller.motionSettled && !card.previewOnThisScreen && !card.swipeActive
     property bool dragging: false
     property real dragX: 0
     property real dragY: 0
@@ -327,11 +377,15 @@ Ui.BorderSurface {
         Translate {
             x: card.dragX
             y: card.dragY
+        },
+        Translate {
+            x: card.swipeTranslateX
+            y: 0
         }
     ]
 
     readonly property bool closingDead: card.controller.closingDeadToplevels.indexOf(modelData) !== -1
-    visible: inLayout && !card.closingDead
+    visible: (card.inLayout || card.swipeVisible) && !card.closingDead
     x: layoutRect.x
     y: layoutRect.y
     width: layoutRect.width
@@ -363,7 +417,7 @@ Ui.BorderSurface {
         property bool mayDrag: false
         property bool suppressClick: false
         anchors.fill: parent
-        enabled: !card.controller.settingsOpen && (!card.previewOnThisScreen || card.previewed)
+        enabled: !card.controller.settingsOpen && !card.swipeActive && (!card.previewOnThisScreen || card.previewed)
         hoverEnabled: true
         preventStealing: true
         onPressed: function(mouse) {
@@ -552,7 +606,7 @@ Ui.BorderSurface {
                         id: capture
                         anchors.fill: parent
                         source: card.controller.captureSourceFor(card.modelData)
-                        live: card.controller.livePreviews && card.controller.surfaceMounted && card.inLayout && !card.closingDead
+                        live: card.controller.livePreviews && card.controller.surfaceMounted && (card.inLayout || card.swipeVisible) && !card.closingDead
                             && (card.controller.opened || (card.controller.glideMotion && card.glideStart !== null))
                     }
 
@@ -864,7 +918,7 @@ Ui.BorderSurface {
     }
 
     Behavior on x {
-        enabled: card.controller.motionSettled
+        enabled: card.controller.motionSettled && !card.swipeGeometryLocked
 
         NumberAnimation {
             duration: card.controller.previewAnimationDuration
@@ -874,7 +928,7 @@ Ui.BorderSurface {
     }
 
     Behavior on y {
-        enabled: card.controller.motionSettled
+        enabled: card.controller.motionSettled && !card.swipeGeometryLocked
 
         NumberAnimation {
             duration: card.controller.previewAnimationDuration
@@ -884,7 +938,7 @@ Ui.BorderSurface {
     }
 
     Behavior on width {
-        enabled: card.controller.motionSettled
+        enabled: card.controller.motionSettled && !card.swipeGeometryLocked
 
         NumberAnimation {
             duration: card.controller.previewAnimationDuration
@@ -894,7 +948,7 @@ Ui.BorderSurface {
     }
 
     Behavior on height {
-        enabled: card.controller.motionSettled
+        enabled: card.controller.motionSettled && !card.swipeGeometryLocked
 
         NumberAnimation {
             duration: card.controller.previewAnimationDuration
@@ -904,7 +958,7 @@ Ui.BorderSurface {
     }
 
     Behavior on opacity {
-        enabled: card.controller.motionSettled
+        enabled: card.controller.motionSettled && !card.swipeGeometryLocked
 
         NumberAnimation {
             duration: card.controller.previewFadeDuration
@@ -936,7 +990,7 @@ Ui.BorderSurface {
     }
 
     Behavior on scale {
-        enabled: card.controller.motionSettled
+        enabled: card.controller.motionSettled && !card.swipeGeometryLocked
 
         NumberAnimation {
             duration: card.controller.previewFadeDuration

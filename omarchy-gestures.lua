@@ -19,14 +19,19 @@
 --   dofile(path)("take", 3, "down")    removes Omarchy's gesture there; an
 --                                      error when it defines none
 --   dofile(path)("untake", 3, "down")  there was none, so none goes back
---   dofile(path)("place", 4, "up", "3-up", false)
+--   dofile(path)("place", 4, "up", "3-up", false, false)
 --                                      Omarchy's gesture from 3-up on four
---                                      fingers up; with true, a function
---                                      gesture idles while Exposé is open
+--                                      fingers up; with paused true, a
+--                                      function gesture idles while Exposé is
+--                                      open; with paging true on 3-left/right,
+--                                      it emits horizontal swipe events when
+--                                      overview paging is active
 --   dofile(path)("unplace", 4, "up")   Hyprland did not take that one
 --   dofile(path)("swipe", 4, 0.5)      Hyprland's workspace swipe, which
---                                      follows the fingers, at that speed and
---                                      idle while Exposé is open
+--                                      follows the fingers, at that speed;
+--                                      while Exposé is open it pages when
+--                                      overview paging is active and rests
+--                                      otherwise
 --   dofile(path)("refused", 4)         Hyprland did not take that swipe
 --
 -- "begin" also sends two events: which gestures Omarchy defines, as
@@ -61,7 +66,7 @@ local function omarchy_gestures()
   return specs
 end
 
-return function(step, fingers, second, from, paused)
+return function(step, fingers, second, from, paused, paging)
   -- One per Lua state, so a run undoes the last rather than piling onto it.
   local state = _G.expose_gestures
   if not state then
@@ -69,40 +74,90 @@ return function(step, fingers, second, from, paused)
       layers = #hl.get_layers({ namespace = NAMESPACE }),
       surfaces = #hl.get_layers({ namespace = SURFACE_NAMESPACE }),
       open = false,
+      paging = false,
       omarchy = omarchy_gestures(), taken = {}, placed = {}, swipes = {},
     }
     _G.expose_gestures = state
 
-    local function refresh()
-      for _, swipe in pairs(state.swipes) do state.register(swipe) end
-    end
     local function count(change)
       return function(layer)
         if layer.namespace == NAMESPACE then
           state.layers = math.max(0, state.layers + change)
         elseif layer.namespace == SURFACE_NAMESPACE then
           state.surfaces = math.max(0, state.surfaces + change)
-          if state.surfaces == 0 then state.open = false end
+          if state.surfaces == 0 then
+            state.open = false
+            state.paging = false
+          end
         else
           return
         end
-        refresh()
+        for _, swipe in pairs(state.swipes) do state.register(swipe) end
       end
     end
     hl.on("layer.opened", count(1))
     hl.on("layer.closed", count(-1))
+  end
 
-    -- A late open after the last surface has gone is ignored.
-    _G.__omarchy_expose_set_open = function(open)
-      state.open = open == true and state.surfaces > 0
-      refresh()
-    end
+  if state.paging == nil then state.paging = false end
+
+  -- Always refresh the hook so upgrading the plugin without `hyprctl reload`
+  -- upgrades an earlier 1-argument __omarchy_expose_set_open in place.
+  -- A late open after the last surface has gone is ignored.
+  _G.__omarchy_expose_set_open = function(open, can_page)
+    local alive = state.surfaces > 0
+    state.open = open == true and alive
+    state.paging = state.open and can_page == true
+    for _, swipe in pairs(state.swipes) do state.register(swipe) end
   end
 
   local function expose_open() return state.open or state.layers > 0 end
+  local function paging_active() return state.open and state.paging and state.surfaces > 0 end
 
-  -- Hyprland's swipe is a built-in action, so pausing it means swapping it for
-  -- a gesture that does nothing.
+  local function swipe_inverted()
+    if type(hl.get_config) ~= "function" then return true end
+    local value = hl.get_config("gestures:workspace_swipe_invert")
+    return value ~= false and value ~= 0
+  end
+
+  local function horizontal_action(slot, scale, invert_fn, fallback_finish)
+    local active = false
+    local distance = 0
+    return {
+      -- Hyprland calls begin and update with the same recognition event
+      -- (TrackpadGestures.cpp), so only update accumulates delta.x.
+      start = function()
+        distance = 0
+        if paging_active() then
+          active = true
+          local invert = invert_fn() and 1 or 0
+          hl.dispatch(hl.dsp.event("expose.window-overview:workspace-swipe:" .. slot .. ":" .. invert))
+        else
+          active = false
+        end
+      end,
+      update = function(event)
+        if not active or not event then return end
+        local delta = event.delta or {}
+        distance = distance + (delta.x or 0) * scale
+        hl.dispatch(hl.dsp.event("expose.window-overview:gesture-update:" .. slot .. string.format(":%.1f:%d", distance, event.time_ms or 0)))
+      end,
+      finish = function(event)
+        if active then
+          active = false
+          local cancelled = (event and event.cancelled) and 1 or 0
+          local time_ms = (event and event.time_ms) or 0
+          hl.dispatch(hl.dsp.event("expose.window-overview:gesture-end:" .. slot .. string.format(":%d:%d", cancelled, time_ms)))
+          return
+        end
+        if fallback_finish then fallback_finish(event) end
+      end,
+    }
+  end
+
+  -- Hyprland's swipe is a built-in action, so while Exposé is open we swap it
+  -- for a Lua handler that pages when Current-scope paging is active and rests
+  -- otherwise.
   function state.register(swipe)
     local enabled = not expose_open()
     if swipe.enabled == enabled then return end
@@ -112,7 +167,8 @@ return function(step, fingers, second, from, paused)
       hl.gesture(gesture)
     end
     swipe.enabled = enabled
-    gesture.action = enabled and "workspace" or function() end
+    gesture.action = enabled and "workspace"
+      or horizontal_action(swipe.fingers .. "-side", swipe.scale or 1, swipe_inverted, nil)
     hl.gesture(gesture)
   end
 
@@ -154,13 +210,17 @@ return function(step, fingers, second, from, paused)
     local copy = {}
     for field, value in pairs(spec) do copy[field] = value end
     copy.fingers, copy.direction = fingers, second
-    if paused and type(spec.action) == "function" then
-      copy.action = {
-        finish = function(event)
-          if event.cancelled or expose_open() then return end
-          spec.action()
-        end,
-      }
+    local page_source = paging and (from == "3-left" or from == "3-right")
+    if (paused or page_source) and type(spec.action) == "function" then
+      local function fallback(event)
+        if (event and event.cancelled) or (paused and expose_open()) then return end
+        spec.action()
+      end
+      if page_source then
+        copy.action = horizontal_action(fingers .. "-side", 1, function() return false end, fallback)
+      else
+        copy.action = { finish = fallback }
+      end
     end
     hl.gesture(copy)
     state.placed[key] = copy

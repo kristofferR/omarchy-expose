@@ -152,6 +152,9 @@ var specs = {
     // Whether Omarchy's three-finger swipe between workspaces rests while
     // Exposé is open.
     pauseWorkspaceSwipes: { fallback: false },
+    // Whether horizontal workspace swipes page between workspaces inside
+    // Exposé while showing the current workspace.
+    swipeWorkspacesInOverview: { fallback: false },
     livePreviews: { fallback: true },
     moveCursorToWindow: { fallback: true },
     // Whether a gesture that opens or closes the overview follows the fingers.

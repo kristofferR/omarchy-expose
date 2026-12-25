@@ -22,6 +22,8 @@ Item {
 
     // State the lifecycle reads and writes.
     property var gestureTrack: null
+    property var workspaceSwipe: null
+    function cancelWorkspaceSwipe() {}
     property bool opened: false
     property bool openingPending: false
     property bool surfaceMounted: false

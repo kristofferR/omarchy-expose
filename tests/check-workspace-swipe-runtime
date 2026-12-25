@@ -1,0 +1,95 @@
+#!/bin/bash
+# Exercise Overview.qml's horizontal workspace-swipe lifecycle, target monitor
+# resolution, commit/compositor handoff, cancellation, and recovery using the
+# actual functions, timers, and animation extracted from Overview.qml.
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+test_dir=$(mktemp -d)
+trap 'rm -rf "$test_dir"' EXIT
+
+functions=(
+  luaMonitorName focusWorkspaceLua dispatchWorkspaceSwipeSwitch
+  monitorForScreen workspaceForScreen stripWorkspacesForScreen
+  isOnScreen toplevelsOnScreen toplevelsForScreen
+  workspaceSwipeTarget activeWorkspaceForSwipe
+  beginWorkspaceSwipe updateWorkspaceSwipe endWorkspaceSwipe
+  onWorkspaceSwipeAnimationFinished reconcileWorkspaceSwipe
+  completeWorkspaceSwipe cancelWorkspaceSwipe unlockWorkspaceSwipeGeometry
+  setWorkspaceScope setFilter handleDisplayStateChanged
+  activate requestClose
+)
+objects=(workspaceSwipeAnimation workspaceSwipeTimeout workspaceSwipeConfirmTimeout)
+
+extract_function() {
+  sed -n "/^    function $1(/,/^    }\$/p" Overview.qml
+}
+extract_object() {
+  awk -v id="        id: $1" '
+    /^    [A-Z][A-Za-z]* \{$/ { block = ""; inside = 1; found = 0 }
+    inside { block = block $0 "\n"; if ($0 == id) found = 1 }
+    inside && /^    }$/ { if (found) printf "%s", block; inside = 0 }
+  ' Overview.qml
+}
+
+extract_can_swipe() {
+  sed -n '/^    readonly property bool canSwipeWorkspaces:/,/^    readonly property string workspaceGestureNotifyState:/{ /^    readonly property string workspaceGestureNotifyState:/d; p; }' Overview.qml
+}
+
+can_swipe=$(extract_can_swipe)
+if [[ -z $can_swipe ]]; then
+  echo "workspace swipe runtime check: could not extract canSwipeWorkspaces from Overview.qml" >&2
+  exit 1
+fi
+printf '%s\n\n' "$can_swipe" >> "$test_dir/lifecycle.qml"
+
+for name in "${functions[@]}" "${objects[@]}"; do
+  if [[ " ${objects[*]} " == *" $name "* ]]; then
+    part=$(extract_object "$name")
+  else
+    part=$(extract_function "$name")
+  fi
+  if [[ -z $part ]]; then
+    echo "workspace swipe runtime check: could not extract $name from Overview.qml" >&2
+    exit 1
+  fi
+  printf '%s\n\n' "$part" >> "$test_dir/lifecycle.qml"
+done
+
+while IFS= read -r line; do
+  if [[ $line == '// WORKSPACE SWIPE LIFECYCLE' ]]; then
+    cat "$test_dir/lifecycle.qml"
+  else
+    printf '%s\n' "$line"
+  fi
+done < tests/runtime/workspace-swipe.qml > "$test_dir/tst_workspace_swipe.qml"
+rm "$test_dir/lifecycle.qml"
+cp ./*.js "$test_dir/"
+
+printf 'pragma Singleton\nimport QtQuick\nQtObject { property bool reduceMotion: false }\n' > "$test_dir/Style.qml"
+cat > "$test_dir/Hyprland.qml" <<'QML'
+pragma Singleton
+import QtQuick
+QtObject {
+    property var activeToplevel: null
+    property var focusedWorkspace: null
+    property var monitors: QtObject { property var values: [] }
+    property var dispatched: []
+    property int monitorRefreshes: 0
+    property int workspaceRefreshes: 0
+    property int toplevelRefreshes: 0
+    function dispatch(lua) { dispatched.push(lua); }
+    function refreshMonitors() { monitorRefreshes++; }
+    function refreshWorkspaces() { workspaceRefreshes++; }
+    function refreshToplevels() { toplevelRefreshes++; }
+}
+QML
+printf 'singleton Style 1.0 Style.qml\nsingleton Hyprland 1.0 Hyprland.qml\n' > "$test_dir/qmldir"
+
+status=0
+QT_QPA_PLATFORM=offscreen timeout 30s /usr/lib/qt6/bin/qmltestrunner -input "$test_dir/tst_workspace_swipe.qml" > "$test_dir/output" 2>&1 || status=$?
+cat "$test_dir/output"
+if rg -q 'ReferenceError|TypeError' "$test_dir/output"; then
+  echo "workspace swipe runtime check: the lifecycle uses something tests/runtime/workspace-swipe.qml does not stub" >&2
+  exit 1
+fi
+exit "$status"

@@ -51,6 +51,9 @@ ShellRoot {
         property int hotCornerDelay: 0
         readonly property int effectiveHotCornerDelay: hotCornerDelayPreview >= 0 ? hotCornerDelayPreview : hotCornerDelay
         property bool pauseWorkspaceSwipes: true
+        property bool swipeWorkspacesInOverview: false
+        property bool workspaceSwipeGeometryLocked: false
+        property string workspaceSwipeGridScreen: ""
         property bool workspaceSwipeChosen: true
         property int workspaceSwipeSpeedPreview: -1
         property int workspaceSwipeSpeed: 50
@@ -237,12 +240,13 @@ ShellRoot {
         // Page 3 skips the drag toggle, which is disabled while the strip is off.
         // Page 4: category, enable, four corner actions, top right's command,
         // all displays, ignore fullscreen, delay, then nine gesture actions
-        // (three-finger pinch is in use), four-finger pinch's command, the
-        // pause of Omarchy's workspace swipe, and the swipe speed.
+        // (three-finger pinch is in use), four-finger pinch's command, swipe
+        // between workspaces in Exposé, the pause of Omarchy's workspace
+        // swipe, and the swipe speed.
         // Page 5 ends with the gestures-follow-fingers toggle.
         // The wide layout ends every page with the sidebar's three links.
         var links = index < 6 ? 3 : 0;
-        var expectedCounts = [5, 8, 3, 5, 22, 9];
+        var expectedCounts = [5, 8, 3, 5, 23, 9];
         require(items.length === expectedCounts[index % 6] + links, "focusable controls on page " + index);
         settings.focusSettingsCategory();
         require(items[0].activeFocus, "category focus on page " + index);
@@ -274,11 +278,11 @@ ShellRoot {
         require(items[items.length - 1].activeFocus, "Backtab wraps to the last control on page " + index);
         if (index % 6 === 4) {
             controller.hotCornerEnabled = false;
-            require(settings.settingsFocusItems().length === 14 + links, "disabled hot corner controls are skipped, gestures stay");
+            require(settings.settingsFocusItems().length === 15 + links, "disabled hot corner controls are skipped, gestures stay");
             controller.hotCornerEnabled = true;
             // The speed belongs to the swipe between workspaces.
             controller.workspaceSwipeChosen = false;
-            require(settings.settingsFocusItems().length === 21 + links, "the swipe speed is skipped without a swipe to set");
+            require(settings.settingsFocusItems().length === 22 + links, "the swipe speed is skipped without a swipe to set");
             controller.workspaceSwipeChosen = true;
         }
         if (index % 6 === 5) {
@@ -409,6 +413,53 @@ ShellRoot {
         card.glideStart = null;
         controller.opened = false;
     }
+    function checkWorkspaceSwipeCard() {
+        var origRect = Qt.rect(960, 25, 240, 160);
+        var nextRect = Qt.rect(100, 50, 400, 300);
+        var savedSlots = card.screenSlots;
+        var savedLayout = card.windowLayout;
+        card.screenName = "left";
+        controller.workspaceSwipeGridScreen = "left";
+        controller.workspaceSwipeGeometryLocked = true;
+        card.swipePageWidth = 1000;
+        card.swipeActive = true;
+        card.swipeSide = -1;
+        card.swipeProgress = -0.5;
+        // 1. Outgoing card on current page translates left by p * W.
+        card.screenSlots = ({ a1: 0 });
+        card.windowLayout = [origRect];
+        card.adjacentSlots = ({});
+        card.adjacentWindowLayout = [];
+        require(card.inLayout === true && card.swipeSlot === -1 && card.visible === true, "outgoing swipe card stays inLayout and visible");
+        require(Math.abs(card.swipeTranslateX - (-500)) < 0.001, "outgoing swipe card translates by p * W");
+        // 2. Incoming card keeps inLayout false (no WorkspaceStrip capture churn),
+        //    takes adjacent rect with geometry Behavior disabled, and slides in from +W.
+        card.screenSlots = ({});
+        card.adjacentSlots = ({ a1: 0 });
+        card.adjacentWindowLayout = [nextRect];
+        require(card.inLayout === false && card.swipeSlot === 0 && card.swipeVisible === true && card.visible === true, "incoming swipe card is visible without flipping inLayout");
+        require(Math.abs(card.x - nextRect.x) < 0.001 && Math.abs(card.width - nextRect.width) < 0.001, "incoming swipe card snaps to adjacent rect while locked");
+        require(Math.abs(card.swipeTranslateX - 500) < 0.001, "incoming swipe card translates by (p - swipeSide) * W");
+        // 3. Pinned window present on both pages interpolates its rect with zero translate.
+        card.screenSlots = ({ a1: 0 });
+        card.windowLayout = [origRect];
+        card.adjacentSlots = ({ a1: 0 });
+        card.adjacentWindowLayout = [nextRect];
+        require(card.inLayout === true && card.swipeSlot === 0 && card.visible === true, "pinned swipe card sees both slots");
+        require(Math.abs(card.swipeTranslateX) < 0.001, "pinned swipe card stays stationary in translate");
+        require(Math.abs(card.x - 530) < 0.001 && Math.abs(card.width - 320) < 0.001, "pinned swipe card interpolates rect at p = -0.5");
+        // Clean up.
+        card.swipeActive = false;
+        card.swipeSide = 0;
+        card.swipeProgress = 0;
+        card.adjacentSlots = ({});
+        card.adjacentWindowLayout = [];
+        card.screenSlots = savedSlots;
+        card.windowLayout = savedLayout;
+        card.screenName = "";
+        controller.workspaceSwipeGeometryLocked = false;
+        controller.workspaceSwipeGridScreen = "";
+    }
     // Visible text of item and its children that did not come from the
     // catalogs: anything without «» other than numbers, units, and symbols,
     // and other than the window's own title and app, which are data.
@@ -532,6 +583,7 @@ ShellRoot {
                     canvas.grabToImage(function(result) { result.saveToFile(Quickshell.env("EXPOSE_THEME_OUTPUT_DIR") + "/theme-light.png"); });
                 test.phase++;
             } else if (test.phase === 4) {
+                checkWorkspaceSwipeCard();
                 prepareSettingsPage(0);
                 test.phase++;
             } else if (test.phase >= 5 && test.phase <= 22) {
