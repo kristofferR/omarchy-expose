@@ -47,19 +47,10 @@ function minimumPlaceholders(minimum, block, monitorName, cache) {
     return result;
 }
 
-// How near a dragged card's pointer is to the strip above the grid: 0 at
-// `range` or more below the strip's bottom edge, rising smoothly to 1 at the
-// edge and over the strip.
-function stripApproach(pointerY, stripBottom, range) {
-    var span = Math.max(1, Number(range) || 0);
-    var t = Math.max(0, Math.min(1, 1 - (Number(pointerY) - Number(stripBottom)) / span));
-    return t * t * (3 - 2 * t);
-}
-
-// The strip's workspaces with the added ones that do not exist yet, in id
-// order. The same objects come back each time, so thumbnails are kept.
+// Only show local workspaces, but reserve ids across all displays. A workspace
+// moved to another display still owns its id even outside its original block.
 function withPlaceholders(workspaces, added, monitorName) {
-    var result = workspaces.slice();
+    var result = stripWorkspaces(workspaces, monitorName);
     var ids = workspaces.map(function (workspace) { return Number(workspace.id); });
     for (var index = 0; index < added.length; index++) {
         var extra = added[index];

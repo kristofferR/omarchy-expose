@@ -93,6 +93,7 @@ Item {
         property string suffix: ""
         signal edited(real nextValue)
         signal committed(real nextValue)
+        signal canceled()
         implicitWidth: Style.space(280)
         implicitHeight: Style.spacing.controlHeight
         activeFocusOnTab: true
@@ -187,6 +188,7 @@ Item {
                     onReleased: function (mouse) {
                         settingSlider.committed(settingSlider.valueAt(mouse.x));
                     }
+                    onCanceled: settingSlider.canceled()
                 }
             }
 
@@ -1808,8 +1810,14 @@ Item {
                                 Layout.fillWidth: true
                                 from: SettingsSchema.spec("workspaceStripMinimum").min
                                 to: SettingsSchema.spec("workspaceStripMinimum").max
-                                value: settingsView.controller.workspaceStripMinimum
-                                onCommitted: function (value) { settingsView.controller.setSetting("workspaceStripMinimum", value); }
+                                property int preview: -1
+                                value: preview >= 0 ? preview : settingsView.controller.workspaceStripMinimum
+                                onEdited: function (value) { preview = value; }
+                                onCanceled: preview = -1
+                                onCommitted: function (value) {
+                                    settingsView.controller.setSetting("workspaceStripMinimum", value);
+                                    preview = -1;
+                                }
                             }
                         }
                     }

@@ -4,7 +4,6 @@ import QtQuick.Layouts
 import "WindowModel.js" as WindowModel
 import "GridLayout.js" as GridLayout
 import "GlideMotion.js" as GlideMotion
-import "WorkspaceModel.js" as WorkspaceModel
 import qs.Commons
 import qs.Commons as Commons
 import qs.Ui as Ui
@@ -30,6 +29,8 @@ Ui.BorderSurface {
     // Optional cached window-space origin of cardLayer, avoiding per-frame
     // mapToItem calls during Glide animations.
     property var cardLayerOrigin: null
+    // The hovered window, only when the grid predicts a visible move.
+    property var reorderDropTarget: null
     // The window's capture, which workspace thumbnails draw from too.
     readonly property alias captureItem: captureLayer
     // Position in the filtered list; -1 hides the card.
@@ -129,18 +130,8 @@ Ui.BorderSurface {
     property real dragY: 0
     property real grabX: 0
     property real grabY: 0
-    // About twice a workspace thumbnail away from the strip, so the strip
-    // stays visible around it, shrinking to a third of one as the pointer
-    // nears the strip, so the drop target stays visible under it.
-    property real stripApproach: 0
-    readonly property real dragFarWidth: Style.space(240)
-    readonly property real dragNearWidth: card.workspaceStrip
-        ? Math.min(card.dragFarWidth, card.workspaceStrip.thumbWidth / 3) // qmllint disable missing-property
-        : card.dragFarWidth
-    property real dragScale: card.dragging
-        ? Math.min(0.5, (card.dragFarWidth + (card.dragNearWidth - card.dragFarWidth) * card.stripApproach)
-            / Math.max(1, card.width))
-        : 1
+    // About twice a workspace thumbnail, so the strip stays visible around it.
+    property real dragScale: card.dragging ? Math.min(0.5, Style.space(240) / Math.max(1, card.width)) : 1
     // Escape lets go of the drag.
     readonly property bool dragHeld: card.controller.draggedToplevel === modelData
     onDragHeldChanged: {
@@ -149,6 +140,7 @@ Ui.BorderSurface {
     }
 
     function endDrag(drop) {
+        var target = card.reorderDropTarget;
         card.dragging = false;
         // Escape ends a drag while the button is still down; moving on must
         // not start another.
@@ -157,8 +149,6 @@ Ui.BorderSurface {
             card.controller.draggedToplevel = null;
         card.dragX = 0;
         card.dragY = 0;
-        card.stripApproach = 0;
-        var target = card.controller.reorderTarget;
         card.controller.reorderTarget = null;
         if (drop && target)
             card.controller.reorderWindow(card.modelData, target);
@@ -166,23 +156,14 @@ Ui.BorderSurface {
             card.workspaceStrip.endDrag(drop && !target && card.canDragToStrip ? card.modelData : null);
     }
 
-    // Shrinks the card as a scene point nears the strip.
-    function approachStrip(scenePoint) {
-        if (!card.canDragToStrip) {
-            card.stripApproach = 0;
-            return;
-        }
-        var strip = card.workspaceStrip;
-        var bottom = strip.mapToItem(null, 0, strip.height).y;
-        card.stripApproach = WorkspaceModel.stripApproach(scenePoint.y, bottom, Style.space(200));
-    }
-
     // Aims the drop at the card under a scene point, other than this one.
     function aimReorder(scenePoint) {
         var inGrid = card.parent.mapFromItem(null, scenePoint.x, scenePoint.y);
         var index = card.controller.reorderWindows ? GridLayout.indexAt(card.windowLayout, inGrid.x, inGrid.y) : -1;
         var top = index >= 0 ? card.screenToplevels[index] : null;
-        card.controller.reorderTarget = top && top !== card.modelData ? top : null;
+        var target = top === card.modelData ? null : top;
+        if (card.controller.reorderTarget !== target)
+            card.controller.reorderTarget = target;
     }
 
     // Glide: while the overview opens or closes, the preview is drawn over the
@@ -228,7 +209,7 @@ Ui.BorderSurface {
     readonly property real frameX: Style.spacing.sm + previewFrame.x
     readonly property real frameY: Style.spacing.sm + previewFrame.y
     readonly property var glideFinal: {
-        if (!card.glideActive || !card.parent)
+        if (!card.glideActive || !card.parent || !(previewFrame.width > 0) || !(previewFrame.height > 0))
             return null;
         var origin = card.cardLayerOrigin !== null
             ? card.cardLayerOrigin
@@ -236,8 +217,8 @@ Ui.BorderSurface {
         return {
             x: origin.x + card.x + card.frameX,
             y: origin.y + card.y + card.frameY,
-            width: Math.max(1, previewFrame.width),
-            height: Math.max(1, previewFrame.height)
+            width: previewFrame.width,
+            height: previewFrame.height
         };
     }
     readonly property var glideRect: card.glideFinal
@@ -410,7 +391,6 @@ Ui.BorderSurface {
             // From the scene point: the event's local position predates the
             // transform just set.
             card.aimReorder(point);
-            card.approachStrip(point);
             if (card.canDragToStrip)
                 card.workspaceStrip.dragTo(null, point.x, point.y);
         }

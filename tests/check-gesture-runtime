@@ -10,15 +10,19 @@ functions=(
   runGesture beginGestureTrack updateGestureTrack applyGestureTrack endGestureTrack releaseGestureTrack
   open openOverview showOverview switchOverviewMode runCornerAction payloadOptions appKeysFor showsOverviewMode
   requestedBackgroundBlur stopBackgroundBlurSession syncBackgroundBlurResident sendBackgroundBlurCommand requestBackgroundBlurOpen requestBackgroundBlurClose
-  prepareOpenSurface animateMotionTo completeMotion stopGlideGate checkGlideGate
+  prepareOpenSurface animateMotionTo previewAnimation completeMotion stopGlideGate checkGlideGate
   dismiss startDismiss beginExitMotion releaseBlurredSurface finishDismiss
   isOnScreen toplevelsOnScreen toplevelsForScreen
 )
-objects=(gestureTrackTimeout overviewMotionAnimation glideGate)
+handlers=(onAnimationReplayChanged)
+objects=(gestureTrackTimeout overviewMotionAnimation glideGate animationReplayPause animationReplayReturn)
 
-# Both are found by the four-space indent of the root item's members.
+# Functions, handlers, and objects are found by the four-space indent of the root item's members.
 extract_function() {
   sed -n "/^    function $1(/,/^    }\$/p" Overview.qml
+}
+extract_handler() {
+  sed -n "/^    $1: {/,/^    }\$/p" Overview.qml
 }
 extract_object() {
   awk -v id="        id: $1" '
@@ -28,9 +32,11 @@ extract_object() {
   ' Overview.qml
 }
 
-for name in "${functions[@]}" "${objects[@]}"; do
+for name in "${functions[@]}" "${handlers[@]}" "${objects[@]}"; do
   if [[ " ${objects[*]} " == *" $name "* ]]; then
     part=$(extract_object "$name")
+  elif [[ " ${handlers[*]} " == *" $name "* ]]; then
+    part=$(extract_handler "$name")
   else
     part=$(extract_function "$name")
   fi

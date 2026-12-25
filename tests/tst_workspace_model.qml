@@ -94,33 +94,27 @@ TestCase {
         // Zero workspaces and no add tile keeps maxHeight.
         compare(WorkspaceModel.stripHeight(1600, 0, false, 0, 0, 1, 12, 22, 24, 84, 28), 84 + 22);
     }
+
     function test_minimumSlotsShowAsPlaceholdersUntilTheyExist() {
         var cache = {};
         var real = [
             {id: 12, name: "12", monitor: {name: "DP-2"}},
-            {id: 17, name: "17", monitor: {name: "DP-2"}}
+            {id: 17, name: "17", monitor: {name: "DP-2"}},
+            {id: 14, name: "14", monitor: {name: "DP-1"}}
         ];
         var minimum = WorkspaceModel.minimumPlaceholders(5, 1, "DP-2", cache);
         compare(minimum.map(function (w) { return w.id; }), [11, 12, 13, 14, 15]);
         verify(minimum[0].placeholder);
         // The same objects come back, so thumbnails are kept.
-        compare(WorkspaceModel.minimumPlaceholders(5, 1, "DP-2", cache)[2], minimum[2]);
+        verify(WorkspaceModel.minimumPlaceholders(5, 1, "DP-2", cache)[2] === minimum[2]);
         // Existing workspaces win, and a slot added with + is not listed twice.
         var added = [WorkspaceModel.placeholder(13, "DP-2")];
         var strip = WorkspaceModel.withPlaceholders(real, minimum.concat(added), "DP-2");
-        compare(strip.map(function (w) { return w.id; }), [11, 12, 13, 14, 15, 17]);
+        // Workspace 14 belongs to another monitor, even though it is in this block.
+        compare(strip.map(function (w) { return w.id; }), [11, 12, 13, 15, 17]);
         compare(strip[1], real[0]);
         // 0 shows nothing extra, and the count stays within a block.
         compare(WorkspaceModel.minimumPlaceholders(0, 0, "DP-2", cache).length, 0);
         compare(WorkspaceModel.minimumPlaceholders(25, 0, "DP-2", cache).length, 10);
-    }
-
-    function test_stripApproachRisesSmoothlyToTheStrip() {
-        compare(WorkspaceModel.stripApproach(500, 100, 200), 0);
-        compare(WorkspaceModel.stripApproach(300, 100, 200), 0);
-        compare(WorkspaceModel.stripApproach(200, 100, 200), 0.5);
-        compare(WorkspaceModel.stripApproach(100, 100, 200), 1);
-        compare(WorkspaceModel.stripApproach(40, 100, 200), 1);
-        verify(WorkspaceModel.stripApproach(150, 100, 200) > 0.5);
     }
 }

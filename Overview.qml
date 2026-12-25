@@ -329,6 +329,7 @@ Item {
     property var gestureTrack: null
 
     function beginGestureTrack(slot, opening) {
+        root.animationReplay = null;
         root.gestureTrack = { slot: slot, opening: opening, progress: opening ? 0 : 1, velocity: 0, samples: 0, time: -1, timedProgress: 0 };
         gestureTrackTimeout.restart();
     }
@@ -1186,14 +1187,16 @@ Item {
 
     // Opens Exposé in a mode, or switches an open one to it.
     function openOverview(mode, appIds) {
-        if (!root.opened && !root.openingPending)
+        if (!root.opened && !root.openingPending) {
             root.open(JSON.stringify({ mode: mode, apps: appIds }));
-        else if (!root.showsOverviewMode(mode, appIds))
+        } else if (!root.showsOverviewMode(mode, appIds)) {
             root.switchOverviewMode(mode, appIds);
-        else
+        } else {
             // Already showing it, but a gesture may still be holding it part
             // way: the request to open wins over the fingers.
+            root.animationReplay = null;
             root.releaseGestureTrack();
+        }
     }
 
     function switchOverviewMode(mode, appIds) {
@@ -1385,11 +1388,19 @@ Item {
 
     // Settings' animation preview: the overview really closes and, after a
     // moment on the desktop, opens again as it was, so both animations show as
-    // they are. Settings then returns to its page. Holds { mode, apps, screen,
-    // category }, and `reopened` once the overview is on its way back. Anything
-    // else the user asks for meanwhile ends the preview: an opening, a
-    // dismissal, another mode, Settings, the desktop, or a corner's action.
+    // they are. After a short pause on the settled overview, Settings returns
+    // to its page. Holds { mode, apps, screen, category }, and `reopened` once
+    // the overview is on its way back. Anything else the user asks for
+    // meanwhile ends the preview: an opening, a dismissal, another mode,
+    // Settings, the desktop, a corner's or gesture's action, or interacting
+    // with the overview.
     property var animationReplay: null
+    onAnimationReplayChanged: {
+        if (!root.animationReplay)
+            animationReplayPause.stop();
+        if (!root.animationReplay || !root.animationReplay.reopened)
+            animationReplayReturn.stop();
+    }
 
     function previewAnimation() {
         if (!root.opened || !root.motionSettled)
@@ -1426,6 +1437,23 @@ Item {
         }
     }
 
+    Timer {
+        id: animationReplayReturn
+        interval: 1000
+        onTriggered: {
+            var replay = root.animationReplay;
+            if (!replay || !replay.reopened || !root.opened || !root.surfaceMounted || !root.motionSettled || root.settingsOpen)
+                return;
+            root.openSettings(replay.category);
+            // Back on the button, the page's first control.
+            Qt.callLater(function () {
+                var surface = root.keyboardSurface();
+                if (surface && root.settingsOpen)
+                    surface.focusFirstSettingsControl();
+            });
+        }
+    }
+
     function completeMotion() {
         root.motionProgress = root.motionTarget;
         if (root.motionTarget > 0) {
@@ -1434,15 +1462,8 @@ Item {
             compositorBorders.refresh();
             Qt.callLater(root.focusKeyboardSurface);
             var replay = root.animationReplay;
-            if (replay && replay.reopened) {
-                root.openSettings(replay.category);
-                // Back on the button, the page's first control.
-                Qt.callLater(function () {
-                    var surface = root.keyboardSurface();
-                    if (surface && root.settingsOpen)
-                        surface.focusFirstSettingsControl();
-                });
-            }
+            if (replay && replay.reopened)
+                animationReplayReturn.restart();
             return;
         }
         backgroundBlurUpdate.stop();
@@ -1911,6 +1932,7 @@ Item {
     }
 
     function setFilter(value) {
+        root.animationReplay = null;
         root.filterText = value;
         root.restPointer();
         root.clearPreview();
@@ -1924,6 +1946,7 @@ Item {
             return;
         if (next === root.workspaceScope)
             return;
+        root.animationReplay = null;
         root.workspaceScope = next;
         root.restPointer();
         root.clearPreview();
@@ -1977,7 +2000,8 @@ Item {
                 continue;
             var live = root.liveAspectRatioFor(top);
             var key = WindowModel.keyFor(top);
-            if (Math.abs(live - (root.sessionAspectRatios[key] || 0)) > 0.01) {
+            var previous = root.sessionAspectRatios[key] || 0;
+            if (!(previous > 0) || Math.abs(live - previous) / Math.max(live, previous) > 0.005) {
                 ratios = ratios || Object.assign({}, root.sessionAspectRatios);
                 ratios[key] = live;
             }
@@ -2101,7 +2125,7 @@ Item {
     }
 
     function stripWorkspacesForScreen(screenName) {
-        return WorkspaceModel.withPlaceholders(WorkspaceModel.stripWorkspaces(root.allWorkspaces, screenName),
+        return WorkspaceModel.withPlaceholders(root.allWorkspaces,
             root.minimumWorkspacesForScreen(screenName).concat(root.addedWorkspaces), screenName);
     }
 
@@ -2351,6 +2375,7 @@ Item {
         var wayland = WindowModel.waylandFor(top);
         if (!wayland || typeof wayland.close !== "function")
             return;
+        root.animationReplay = null;
         root.closingToplevels = root.closingToplevels.concat([top]);
         closingRelease.restart();
         // Sent after the captures have let go of the window.
@@ -2575,6 +2600,7 @@ Item {
 
     // Steps to the nearest card in a direction, across every mounted grid.
     function moveDirectional(dx, dy, slowMotion) {
+        root.animationReplay = null;
         var rects = [];
         var tops = [];
         var surfaces = surfaceInstances.instances;
@@ -2602,6 +2628,7 @@ Item {
     }
 
     function togglePreview(slowMotion) {
+        root.animationReplay = null;
         root.previewNavigationSlowMotion = false;
         root.previewSlowMotion = slowMotion === true;
         if (root.previewToplevel) {
@@ -3787,7 +3814,6 @@ Item {
                 height: overviewWindow.layoutHeight
                 active: root.wallpaperBackdrop
                 visible: overviewWindow.surfaceConfigured || overviewWindow.backdropWarming
-                opacity: overviewWindow.surfaceActive ? root.glideCover : 1
                 onActiveChanged: {
                     overviewWindow.backdropWarmupArmed = false;
                     overviewWindow.backdropWarmupSynced = false;
@@ -3804,6 +3830,7 @@ Item {
                     source: wallpaperSource.source
                     blur: root.effectiveBackgroundBlur
                     blurStrength: overviewWindow.surfaceActive ? root.glideBackdrop : 1
+                    opacity: overviewWindow.surfaceActive ? root.glideCover : 1
                     // The screen's ratio, as the cached copy above uses: the window's can
                     // start at 1 and change once the compositor sends its scale.
                     pixelRatio: overviewWindow.modelData.devicePixelRatio
@@ -3910,6 +3937,23 @@ Item {
                         root.scheduleHotCornerRearm();
                 }
                 onPointChanged: root.notePointer(overviewWindow, point.scenePosition)
+            }
+
+            // Cancel a pending preview return on press anywhere in the
+            // overview, passively so the underlying control still gets the
+            // click and Settings cannot reopen between press and release.
+            Item {
+                anchors.fill: parent
+                z: 250
+                PointHandler {
+                    acceptedButtons: Qt.AllButtons
+                    enabled: overviewWindow.inputGrabActive && !root.glideGateActive
+                        && !root.settingsOpen && root.animationReplay !== null
+                    onActiveChanged: {
+                        if (active)
+                            root.animationReplay = null;
+                    }
+                }
             }
 
             Repeater {
@@ -4262,11 +4306,12 @@ Item {
                         readonly property rect previewBounds: Qt.rect(-overviewColumn.x - overviewArea.x,
                             overviewColumn.notchInset - overviewColumn.y - overviewArea.y,
                             overviewWindow.layoutWidth, overviewWindow.layoutHeight - overviewColumn.notchInset)
-                        readonly property var windowLayout: {
+                        readonly property var windowRatios: {
                             var revision = root.modelRevision;
-                            var ratios = overviewWindow.screenToplevels.map(function (top) { return root.aspectRatioFor(top); });
-                            return GridLayout.computeLayout(ratios, width, height, overviewArea.gap, Style.spacing.sm, root.windowFooterHeight);
+                            return overviewWindow.screenToplevels.map(function (top) { return root.aspectRatioFor(top); });
                         }
+                        readonly property var windowLayout: GridLayout.computeLayout(
+                            overviewArea.windowRatios, width, height, overviewArea.gap, Style.spacing.sm, root.windowFooterHeight)
 
                         // Reactive window-space origin of cardLayer in Glide
                         // (where keyCatcher and cardLayer have identity
@@ -4307,29 +4352,40 @@ Item {
                                     windowLayout: overviewArea.windowLayout
                                     previewBounds: overviewArea.previewBounds
                                     cardLayerOrigin: overviewArea.cardLayerOrigin
+                                    reorderDropTarget: dragHeld && reorderMarker.placement ? root.reorderTarget : null
                                 }
                                 }
 
-                            // Where a dragged card lands: beside the card whose place
-                            // it takes, on the side that card moves away from.
+                            // The marker and drop share one prediction. Pointer motion
+                            // within the same target leaves the binding untouched.
                             Rectangle {
                                 id: reorderMarker
-                                readonly property int targetIndex: overviewWindow.screenToplevels.indexOf(root.reorderTarget)
-                                readonly property int draggedIndex: overviewWindow.screenToplevels.indexOf(root.draggedToplevel)
-                                readonly property var targetRect: reorderMarker.targetIndex >= 0 && reorderMarker.draggedIndex >= 0
-                                    ? overviewArea.windowLayout[reorderMarker.targetIndex] || null
+                                readonly property var placement: root.draggedToplevel && root.reorderTarget
+                                    ? GridLayout.reorderMarker(overviewArea.windowRatios, overviewArea.windowLayout,
+                                        overviewWindow.screenToplevels.indexOf(root.draggedToplevel),
+                                        overviewWindow.screenToplevels.indexOf(root.reorderTarget),
+                                        overviewArea.width, overviewArea.height, overviewArea.gap,
+                                        Style.spacing.sm, root.windowFooterHeight)
                                     : null
-                                readonly property bool after: reorderMarker.draggedIndex < reorderMarker.targetIndex
-                                visible: reorderMarker.targetRect !== null
+                                readonly property bool horizontal: placement !== null
+                                    && (placement.side === "top" || placement.side === "bottom")
+                                readonly property real thickness: Style.space(4)
+                                visible: placement !== null
                                 z: 15
-                                width: Style.space(4)
-                                radius: width / 2
+                                radius: thickness / 2
                                 color: Commons.Color.accent
-                                x: !reorderMarker.targetRect ? 0 : (reorderMarker.after
-                                    ? reorderMarker.targetRect.x + reorderMarker.targetRect.width + overviewArea.gap / 2
-                                    : reorderMarker.targetRect.x - overviewArea.gap / 2) - width / 2
-                                y: reorderMarker.targetRect ? reorderMarker.targetRect.y + Style.spacing.sm : 0
-                                height: reorderMarker.targetRect ? Math.max(0, reorderMarker.targetRect.height - Style.spacing.sm * 2) : 0
+                                x: !placement ? 0 : (horizontal
+                                    ? placement.rect.x + Style.spacing.sm
+                                    : (placement.side === "right"
+                                        ? placement.rect.x + placement.rect.width + overviewArea.gap / 2
+                                        : placement.rect.x - overviewArea.gap / 2) - thickness / 2)
+                                y: !placement ? 0 : (horizontal
+                                    ? (placement.side === "bottom"
+                                        ? placement.rect.y + placement.rect.height + overviewArea.gap / 2
+                                        : placement.rect.y - overviewArea.gap / 2) - thickness / 2
+                                    : placement.rect.y + Style.spacing.sm)
+                                width: !placement ? 0 : (horizontal ? Math.max(0, placement.rect.width - Style.spacing.sm * 2) : thickness)
+                                height: !placement ? 0 : (horizontal ? thickness : Math.max(0, placement.rect.height - Style.spacing.sm * 2))
                             }
                         }
 

@@ -4,199 +4,305 @@
 // Look, and finds the card under a point or beside a card for arrow keys.
 // Pure: callers pass aspect ratios.
 
-function naturalWidth(entry) {
-    return Math.sqrt(entry.weight * entry.ratio);
+// Natural preview dimensions before scaling. Within [0.45, 4], cards share
+// roughly equal area; beyond that range, the preview keeps its exact aspect
+// ratio within the same width and height envelope so skinny windows neither
+// add letterbox padding nor crowd out normal windows.
+function naturalSize(ratio) {
+    var clamped = Math.max(0.45, Math.min(4, ratio));
+    var weight = Math.max(0.72, Math.min(1.28, Math.sqrt(clamped / 1.6)));
+    var width = Math.sqrt(weight * clamped);
+    var height = Math.sqrt(weight / clamped);
+    if (ratio > clamped)
+        height = width / ratio;
+    else if (ratio < clamped)
+        width = height * ratio;
+    return { width: width, height: height };
 }
 
-function naturalHeight(entry) {
-    return Math.sqrt(entry.weight / entry.ratio);
-}
-
-// For every row count up to maxRows, the cards split, in order, into the rows
-// that fit the width at the largest scale: rowsByCount[r] holds r rows. A row
-// of n cards spends n paddings and n - 1 gaps before its previews get any
-// width, so many small cards in a row can leave them none. Rows keep the list
-// order, so the grid reads left to right and top to bottom in the order the
-// windows are listed. Ties fill the upper rows first.
-function orderedRows(entries, maxRows, width, gap, padding) {
-    var count = entries.length;
+// The ordinary grid is also the lower bound for stacking. For each row count
+// maximise the scale within the width, then check the height of that split.
+function flatGrid(cards, width, height, gap, margin, chrome, unit) {
+    var count = cards.length;
     var prefix = [0];
-    for (var index = 0; index < count; index++)
-        prefix.push(prefix[index] + naturalWidth(entries[index]));
+    for (var i = 0; i < count; i++)
+        prefix.push(prefix[i] + cards[i].natural.width);
 
-    // The scale at which the cards from `first` up to `last` fill the width,
-    // or 0 when their paddings and gaps leave the previews none.
-    function rowScale(first, last) {
-        var cards = last - first;
-        return Math.max(0, (width - cards * padding * 2 - (cards - 1) * gap) / (prefix[last] - prefix[first]));
+    // previous[first] fits the rows above. Moving first right gives them
+    // less room and the last row more. The best split only moves right as
+    // we add cards, so each row count takes a single pass.
+    var previous = [Infinity];
+    var splits = [[]];
+    function fit(first, end) {
+        var room = width + gap - (end - first) * (margin + gap);
+        return Math.min(previous[first], Math.max(0, room / (prefix[end] - prefix[first])));
     }
 
-    // largest[r][i]: the largest scale at which the first i cards fit in r
-    // rows, the last of which starts at split[r][i].
-    var largest = [[Number.MAX_VALUE]];
-    var split = [[]];
-
-    // The scale of the first `last` cards in `row` rows when the last row
-    // starts at `start`: the rows above lose scale as start moves right, and
-    // the last row gains it.
-    function splitScale(row, start, last) {
-        return Math.min(largest[row - 1][start], rowScale(start, last));
-    }
-
-    for (var row = 1; row <= maxRows; row++) {
-        largest.push([]);
-        split.push([]);
-        // The best start is where the scale stops rising. One more card only
-        // moves it right, so each row count is a single pass. Ties move on,
-        // so the upper rows fill first; widths summed in a different order
-        // differ in the last bits. The first row starts at the first card.
-        var start = row - 1;
-        for (var last = row; last <= count; last++) {
-            while (row > 1 && start + 1 < last
-                    && splitScale(row, start + 1, last) >= splitScale(row, start, last) - 1e-9)
+    var best = { step: 0, count: 0 };
+    for (var r = 1; r <= count && r * (chrome + gap) < height + gap; r++) {
+        var scales = [];
+        splits.push([]);
+        var start = r - 1;
+        for (var last = r; last <= count; last++) {
+            // Ties fill the upper rows first.
+            while (r > 1 && start + 1 < last && fit(start + 1, last) >= fit(start, last) - 1e-9)
                 start++;
-            largest[row][last] = splitScale(row, start, last);
-            split[row][last] = start;
+            scales[last] = fit(start, last);
+            splits[r][last] = start;
         }
-    }
-
-    var rowsByCount = [];
-    for (var rowCount = 1; rowCount <= maxRows; rowCount++) {
-        var rows = [];
-        var stop = count;
-        for (var back = rowCount; back >= 1; back--) {
-            var begin = split[back][stop];
-            rows.unshift({ entries: entries.slice(begin, stop) });
-            stop = begin;
-        }
-        rowsByCount[rowCount] = rows;
-    }
-    return rowsByCount;
-}
-
-// The largest scale at which the rows fit the area: each row within its
-// width, and the rows and the gaps between them within its height. Every card
-// is chromeHeight, its padding and title band, taller than its preview.
-function fittingScale(rows, width, height, gap, padding, chromeHeight) {
-    var scale = Number.MAX_VALUE;
-    var tallestPreviews = 0;
-    for (var rowIndex = 0; rowIndex < rows.length; rowIndex++) {
-        var entries = rows[rowIndex].entries;
-        var natural = 0;
+        previous = scales;
         var tallest = 0;
-        for (var entryIndex = 0; entryIndex < entries.length; entryIndex++) {
-            natural += naturalWidth(entries[entryIndex]);
-            tallest = Math.max(tallest, naturalHeight(entries[entryIndex]));
+        var end = count;
+        for (var row = r; row > 0; row--) {
+            var first = splits[row][end];
+            var peak = 0;
+            for (var j = first; j < end; j++)
+                peak = Math.max(peak, cards[j].natural.height);
+            tallest += peak;
+            end = first;
         }
-        var cards = entries.length;
-        scale = Math.min(scale, (width - cards * padding * 2 - (cards - 1) * gap) / natural);
-        tallestPreviews += tallest;
+        var vertical = (height + gap - r * (chrome + gap)) / tallest;
+        var step = Math.min(4095, Math.floor(Math.min(scales[count], vertical) / unit));
+        if (step > best.step)
+            best = { step: step, count: r };
     }
-    return Math.min(scale, (height - rows.length * chromeHeight - (rows.length - 1) * gap) / tallestPreviews);
+    var rows = [];
+    var widest = 0;
+    var stop = count;
+    for (var b = best.count; b > 0; b--) {
+        var from = splits[b][stop];
+        rows.unshift(cards.slice(from, stop));
+        var previews = (prefix[stop] - prefix[from]) * best.step * unit;
+        widest = Math.max(widest, previews + (stop - from) * (margin + gap) - gap);
+        stop = from;
+    }
+    return { step: best.step, rows: rows, width: widest };
 }
 
-// Places the rows, centred, at a scale at which they fit.
-function composeRows(rows, scale, width, height, gap, padding, chromeHeight) {
-    var measuredRows = [];
-    var totalHeight = 0;
-    for (var rowIndex = 0; rowIndex < rows.length; rowIndex++) {
-        var entries = rows[rowIndex].entries;
-        var cards = [];
-        var totalWidth = Math.max(0, entries.length - 1) * gap;
-        var rowHeight = 0;
-        for (var entryIndex = 0; entryIndex < entries.length; entryIndex++) {
-            var entry = entries[entryIndex];
-            var card = {
-                index: entry.index,
-                width: scale * naturalWidth(entry) + padding * 2,
-                height: scale * naturalHeight(entry) + chromeHeight
-            };
-            cards.push(card);
-            totalWidth += card.width;
-            rowHeight = Math.max(rowHeight, card.height);
-        }
-        measuredRows.push({ cards: cards, width: totalWidth, height: rowHeight });
-        totalHeight += rowHeight;
-    }
-    totalHeight += Math.max(0, measuredRows.length - 1) * gap;
+function isStrip(ratio) {
+    return ratio >= 3;
+}
 
-    var verticalGap = measuredRows.length > 1 ? gap : 0;
-    var y = (height - totalHeight) / 2;
-    var result = [];
-    for (var outputRow = 0; outputRow < measuredRows.length; outputRow++) {
-        var row = measuredRows[outputRow];
-        var horizontalGap = row.cards.length > 1 ? gap : 0;
-        var x = (width - row.width) / 2;
-        for (var cardIndex = 0; cardIndex < row.cards.length; cardIndex++) {
-            var placed = row.cards[cardIndex];
-            var align = ((placed.index + outputRow) % 3) / 2;
-            result[placed.index] = {
-                x: x,
-                y: y + (row.height - placed.height) * align,
-                width: placed.width,
-                height: placed.height
-            };
-            x += placed.width + horizontalGap;
+// Each stack covers a contiguous run with one strip. Tall neighbours keep
+// their own column. Allow a pair of landscape cards to overhang a little.
+function stackOptions(cards) {
+    var stacks = [];
+    var maxWidth = naturalSize(4).width;
+    for (var first = 0; first < cards.length; first++) {
+        var strip = null;
+        var above = [];
+        var width = 0;
+        var height = 0;
+        for (var i = first; i < cards.length; i++) {
+            var card = cards[i];
+            if (card.isStrip) {
+                if (strip)
+                    break;
+                strip = card;
+            } else {
+                if (card.natural.height >= 1.1)
+                    break;
+                above.push(card);
+                width += card.natural.width;
+                height = Math.max(height, card.natural.height);
+            }
+            if (width > (strip ? strip.natural.width : maxWidth) * 1.25)
+                break;
+            if (strip && above.length)
+                stacks.push({ first: first, end: i + 1, strip: strip, above: above.slice(), natural: { width: width, height: height } });
         }
-        y += row.height + verticalGap;
+    }
+    return stacks;
+}
+
+function measure(cards, stacks, scale, gap, margin, chrome) {
+    for (var i = 0; i < cards.length; i++) {
+        var card = cards[i];
+        card.width = scale * card.natural.width + margin;
+        card.height = scale * card.natural.height + chrome;
+    }
+    for (var j = 0; j < stacks.length; j++) {
+        var stack = stacks[j];
+        stack.topWidth = scale * stack.natural.width + stack.above.length * (margin + gap) - gap;
+        stack.width = Math.max(stack.topWidth, stack.strip.width);
+        stack.height = scale * stack.natural.height + chrome + gap + stack.strip.height;
+    }
+}
+
+// All candidates here cover the same prefix. If one uses no more width,
+// starts its last row no lower and ends no lower, it fits every continuation
+// of the other. Keep just the candidates that still have an advantage.
+function keepCandidate(candidates, prev, slot, width, top, bottom) {
+    for (var i = candidates.length - 1; i >= 0; i--) {
+        var old = candidates[i];
+        if (old.width <= width && old.top <= top && old.bottom <= bottom)
+            return;
+        if (width <= old.width && top <= old.top && bottom <= old.bottom)
+            candidates.splice(i, 1);
+    }
+    candidates.push({ prev: prev, slot: slot, width: width, top: top, bottom: bottom });
+}
+
+// At a fixed scale, extend the current row or start a new one after the
+// shortest prefix. A slot consumes either one card or a whole stack.
+function pack(options, width, height, gap) {
+    var states = [[]];
+    for (var i = 0; i < options.length; i++)
+        states.push([]);
+    states[0].push({ width: -gap, top: 0, bottom: 0 });
+
+    function extend(prev, slot, top, used, bottom) {
+        var w = used + gap + slot.width;
+        var y = Math.max(bottom, top + slot.height);
+        if (w <= width && y <= height)
+            keepCandidate(states[slot.end], prev, slot, w, top, y);
+    }
+
+    // Bound work on crowded grids. Rank partial grids by area, charging
+    // full width for finished rows and only the used width for the last.
+    function byArea(a, b) {
+        return (a.top - b.top) * width + a.width * (a.bottom - a.top) - b.width * (b.bottom - b.top);
+    }
+
+    // Share the search budget across the grid, keeping at least eight
+    // alternatives per position even with hundreds of windows.
+    var maxCandidates = Math.max(8, Math.ceil(1024 / options.length));
+    for (var index = 0; index < options.length; index++) {
+        var current = states[index];
+        if (current.length > maxCandidates) {
+            current.sort(byArea);
+            current.length = maxCandidates;
+        }
+        var choices = options[index];
+        var shortest = null;
+        for (var c = 0; c < current.length; c++) {
+            var row = current[c];
+            if (!shortest || row.bottom < shortest.bottom)
+                shortest = row;
+            for (var j = 0; j < choices.length; j++)
+                extend(row, choices[j], row.top, row.width, row.bottom);
+        }
+        if (index && shortest) {
+            for (var k = 0; k < choices.length; k++)
+                extend(shortest, choices[k], shortest.bottom + gap, -gap, 0);
+        }
+    }
+    var finals = states[options.length];
+    var best = null;
+    for (var f = 0; f < finals.length; f++)
+        if (!best || finals[f].bottom < best.bottom)
+            best = finals[f];
+    return best;
+}
+
+// Starting from the flat grid, search the same 4096 scale steps. At equal
+// scale a stack must narrow the widest row to displace the flat grid.
+function improveGrid(grid, cards, stacks, width, height, gap, margin, chrome, unit) {
+    var options = cards.map(function (card) { return [card]; });
+    for (var i = 0; i < stacks.length; i++)
+        options[stacks[i].first].push(stacks[i]);
+
+    var best = null;
+    var upper = 4096;
+    while (upper > grid.step + 1) {
+        var mid = Math.floor((grid.step + upper) / 2);
+        measure(cards, stacks, mid * unit, gap, margin, chrome);
+        var candidate = pack(options, width, height, gap);
+        if (candidate) {
+            best = candidate;
+            grid.step = mid;
+        } else {
+            upper = mid;
+        }
+    }
+    if (!best && grid.step) {
+        measure(cards, stacks, grid.step * unit, gap, margin, chrome);
+        best = pack(options, grid.width - 1e-6, height, gap);
+    }
+    if (!best)
+        return;
+    grid.rows = [];
+    while (best.slot) {
+        var row = [];
+        var top = best.top;
+        while (best.slot && best.top === top) {
+            row.unshift(best.slot);
+            best = best.prev;
+        }
+        grid.rows.unshift(row);
+    }
+}
+
+// Centre cards and whole stacks on the same horizontal line in each row.
+function compose(rows, width, height, gap) {
+    var total = -gap;
+    for (var r = 0; r < rows.length; r++) {
+        var row = rows[r];
+        row.width = -gap;
+        row.height = 0;
+        for (var i = 0; i < row.length; i++) {
+            row.width += gap + row[i].width;
+            row.height = Math.max(row.height, row[i].height);
+        }
+        total += gap + row.height;
+    }
+    var result = [];
+    function place(card, x, y) {
+        result[card.index] = { x: x, y: y, width: card.width, height: card.height };
+    }
+    var y = (height - total) / 2;
+    for (var rowIndex = 0; rowIndex < rows.length; rowIndex++) {
+        var line = rows[rowIndex];
+        var x = (width - line.width) / 2;
+        for (var col = 0; col < line.length; col++) {
+            var slot = line[col];
+            var slotY = y + (line.height - slot.height) / 2;
+            if (slot.strip) {
+                var strip = slot.strip;
+                var stripY = slotY + slot.height - strip.height;
+                place(strip, x + (slot.width - strip.width) / 2, stripY);
+                var left = x + (slot.width - slot.topWidth) / 2;
+                for (var t = 0; t < slot.above.length; t++) {
+                    var card = slot.above[t];
+                    place(card, left, stripY - gap - card.height);
+                    left += card.width + gap;
+                }
+            } else {
+                place(slot, x, slotY);
+            }
+            x += slot.width + gap;
+        }
+        y += line.height + gap;
     }
     return result;
 }
 
-// Card rectangles for windows of the given aspect ratios, indexed like ratios
-// and placed in that order. Every row count that fits is tried and the largest
-// cards win: a card's title band and padding make it taller than its preview,
-// so no estimate from the previews' shapes alone can rule a row count out.
+// Card rectangles indexed like ratios, inset half a gap on every edge.
 function computeLayout(ratios, width, height, gap, padding, footerHeight) {
-    var count = ratios.length;
-    if (!count || width <= 0 || height <= 0)
+    if (!ratios.length || width <= 0 || height <= 0)
+        return [];
+    var areaWidth = width - gap;
+    var areaHeight = height - gap;
+    var margin = padding * 2;
+    var chrome = margin + (footerHeight > 0 ? footerHeight + padding : 0);
+    if (areaWidth <= margin || areaHeight <= chrome)
         return [];
 
-    var edgeInset = gap / 2;
-    var availableWidth = Math.max(1, width - edgeInset * 2);
-    var availableHeight = Math.max(1, height - edgeInset * 2);
-    var entries = [];
-    for (var index = 0; index < count; index++) {
-        var ratio = ratios[index];
-        var adaptiveWeight = Math.max(0.72, Math.min(1.28, Math.sqrt(ratio / 1.6)));
-        entries.push({ index: index, ratio: ratio, weight: adaptiveWeight });
+    var high = Math.min(areaWidth, areaHeight);
+    var cards = [];
+    for (var i = 0; i < ratios.length; i++) {
+        var size = naturalSize(ratios[i]);
+        cards.push({ index: i, end: i + 1, isStrip: isStrip(ratios[i]), natural: size });
+        high = Math.min(high, (areaWidth - margin) / size.width, (areaHeight - chrome) / size.height);
     }
 
-    var chromeHeight = footerHeight + padding * 2 + (footerHeight > 0 ? padding : 0);
-    // The largest scale, at most the area's shorter side, at which every card
-    // fits alone.
-    var high = Math.min(availableWidth, availableHeight);
-    for (var entryIndex = 0; entryIndex < entries.length; entryIndex++) {
-        var entry = entries[entryIndex];
-        high = Math.min(high,
-            (availableWidth - padding * 2) / naturalWidth(entry),
-            (availableHeight - chromeHeight) / naturalHeight(entry));
-    }
-    high = Math.max(1, high);
-
-    var maxRows = Math.max(1, Math.min(count, Math.floor((availableHeight + gap) / (chromeHeight + gap))));
-    var rowsByCount = orderedRows(entries, maxRows, availableWidth, gap, padding);
-    var best = null;
-    var bestScale = 0;
-    for (var rowCount = 1; rowCount <= maxRows; rowCount++) {
-        // Scales step down to a 4096th of high: more rows must make the cards
-        // a whole step larger to win, and a grid that fits only below the
-        // first step lays out nothing.
-        var fitting = fittingScale(rowsByCount[rowCount], availableWidth, availableHeight, gap, padding, chromeHeight);
-        var scale = Math.min(4095, Math.floor(fitting / high * 4096)) * high / 4096;
-        if (scale > bestScale) {
-            best = rowsByCount[rowCount];
-            bestScale = scale;
-        }
-    }
-    if (!best)
-        return [];
-    var layout = composeRows(best, bestScale, availableWidth, availableHeight, gap, padding, chromeHeight);
-    for (var resultIndex = 0; resultIndex < layout.length; resultIndex++) {
-        layout[resultIndex].x += edgeInset;
-        layout[resultIndex].y += edgeInset;
-    }
-    return layout;
+    var unit = Math.max(1, high) / 4096;
+    var grid = flatGrid(cards, areaWidth, areaHeight, gap, margin, chrome, unit);
+    var stacks = ratios.some(isStrip) ? stackOptions(cards) : [];
+    if (stacks.length)
+        improveGrid(grid, cards, stacks, areaWidth, areaHeight, gap, margin, chrome, unit);
+    measure(cards, stacks, grid.step * unit, gap, margin, chrome);
+    return compose(grid.rows, width, height, gap);
 }
 
 // The enlarged Quick Look card within bounds, the display in the grid's
@@ -207,8 +313,10 @@ function previewRect(ratio, centered, sourceRect, bounds, padding, footerHeight)
     var maxWidth = bounds.width * 0.9;
     var maxHeight = bounds.height * 0.9;
     var footerSpacing = footerHeight > 0 ? padding : 0;
-    var previewWidth = Math.max(1, Math.min(maxWidth - padding * 2, (maxHeight - footerHeight - padding * 2 - footerSpacing) * ratio));
-    var previewHeight = Math.max(1, previewWidth / ratio);
+    var maxPreviewWidth = Math.max(1, maxWidth - padding * 2);
+    var maxPreviewHeight = Math.max(1, maxHeight - footerHeight - padding * 2 - footerSpacing);
+    var previewWidth = Math.min(maxPreviewWidth, maxPreviewHeight * ratio);
+    var previewHeight = Math.min(maxPreviewHeight, maxPreviewWidth / ratio);
     var cardWidth = previewWidth + padding * 2;
     var cardHeight = previewHeight + footerHeight + padding * 2 + footerSpacing;
     var centerX = bounds.x + bounds.width / 2;
@@ -223,6 +331,55 @@ function previewRect(ratio, centered, sourceRect, bounds, padding, footerHeight)
         width: cardWidth,
         height: cardHeight
     };
+}
+
+// Predict only on grids with strips, where a drop can change rows or leave
+// every card exactly where it was. Compare in the original window order.
+function reorderMarker(ratios, layout, from, to, width, height, gap, padding, footerHeight) {
+    if (!layout || !layout[from] || !layout[to] || from === to)
+        return null;
+    var target = layout[to];
+    var side = from < to ? "right" : "left";
+    if (!ratios.some(isStrip))
+        return { side: side, rect: target };
+
+    var moved = ratios.slice();
+    moved.splice(from, 1);
+    moved.splice(to, 0, ratios[from]);
+    var next = computeLayout(moved, width, height, gap, padding, footerHeight);
+    if (next.length !== layout.length)
+        return null;
+    var landing = next.splice(to, 1)[0];
+    next.splice(from, 0, landing);
+    if (next.every(function (rect, i) {
+        var before = layout[i];
+        return Math.abs(rect.x - before.x) <= 0.5 && Math.abs(rect.y - before.y) <= 0.5
+            && Math.abs(rect.width - before.width) <= 0.5 && Math.abs(rect.height - before.height) <= 0.5;
+    }))
+        return null;
+
+    var neighbour = next[to];
+    var overlap = landing.x < neighbour.x + neighbour.width - 0.5
+        && neighbour.x < landing.x + landing.width - 0.5;
+    if (overlap) {
+        // Follow a vertical flip to the new gap only if it's already clear.
+        // Otherwise mark the hovered card's edge until the grid moves.
+        var below = landing.y > neighbour.y;
+        var center = target.y + target.height / 2;
+        var before = layout[from].y + layout[from].height / 2;
+        var after = landing.y + landing.height / 2;
+        var flips = below ? Math.min(before, after) <= center + 0.5 : Math.max(before, after) >= center - 0.5;
+        var gapTop = below ? neighbour.y + neighbour.height : neighbour.y - gap;
+        if (flips && !layout.some(function (card, i) {
+            return i !== from && card.x < landing.x + landing.width && card.x + card.width > landing.x
+                && card.y < gapTop + gap && card.y + card.height > gapTop;
+        }))
+            target = { x: landing.x, y: neighbour.y, width: landing.width, height: neighbour.height };
+        side = below ? "bottom" : "top";
+    } else if (centredBeside(neighbour, landing) || centredBeside(landing, neighbour)) {
+        side = landing.x > neighbour.x ? "right" : "left";
+    }
+    return { side: side, rect: target };
 }
 
 // Index of the card containing the point, or -1.
@@ -242,9 +399,8 @@ function centredBeside(a, b) {
 }
 
 // Index of the nearest card from currentIndex in direction (dx, dy), or -1.
-// Rows align cards of different heights to the top, middle, or bottom, so Up
-// and Down skip a card that shares the current card's row (either centre
-// inside the other's vertical span) even when its centre is higher or lower.
+// Up and Down skip side-by-side cards, even when a stack puts their
+// centres at different heights.
 function neighbourIndex(layout, currentIndex, dx, dy) {
     if (!layout || !layout[currentIndex])
         return -1;
