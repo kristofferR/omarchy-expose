@@ -67,6 +67,7 @@ ShellRoot {
         property bool workspaceStrip: false
         property bool workspaceDrag: true
         property bool workspaceStripIcons: false
+        property int workspaceStripMinimum: 0
         property bool reorderWindows: true
         property bool separateTiming: false
         property string previewPlacement: "in-place"
@@ -234,7 +235,7 @@ ShellRoot {
     function checkSettingsPage(index) {
         checkToggleLabels(settings, index);
         var items = settings.settingsFocusItems();
-        // Page 3 skips the drag toggle, which is disabled while the strip is off.
+        // Page 3 skips the strip controls while the strip is off.
         // Page 4: category, enable, four corner actions, top right's command,
         // all displays, ignore fullscreen, delay, then nine gesture actions
         // (three-finger pinch is in use), four-finger pinch's command, the
@@ -272,6 +273,18 @@ ShellRoot {
         require(items[0].activeFocus, "Tab wraps to the category on page " + index);
         settings.moveSettingsFocus(false, true);
         require(items[items.length - 1].activeFocus, "Backtab wraps to the last control on page " + index);
+        if (index % 6 === 3) {
+            controller.workspaceStrip = true;
+            var minimum = settings.settingsFocusItems()[7];
+            minimum.edited(5);
+            require(minimum.value === 5 && controller.workspaceStripMinimum === 0, "preview slots without saving");
+            minimum.canceled();
+            require(minimum.value === 0, "cancel restores the saved minimum");
+            minimum.commitKeyboardValue(7);
+            require(controller.workspaceStripMinimum === 7, "commit the minimum");
+            controller.workspaceStripMinimum = 0;
+            controller.workspaceStrip = false;
+        }
         if (index % 6 === 4) {
             controller.hotCornerEnabled = false;
             require(settings.settingsFocusItems().length === 14 + links, "disabled hot corner controls are skipped, gestures stay");
