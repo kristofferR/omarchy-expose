@@ -59,6 +59,7 @@ Item {
     property var addedWorkspaces: []
     property var stills: ({})
     function clearStills() { root.stills = {}; }
+    property real gestureLag: 0
     property bool backgroundBlurPrimed: false
     property bool backgroundBlurFailed: false
     property int backgroundBlurReleasePhase: 0
@@ -316,6 +317,10 @@ Item {
             compare(root.motionProgress, 0);
             root.glideCapturesWaiting = 0;
             tryCompare(root, "glideGateActive", false);
+            verify(root.motionProgress < 0.1);
+            tryVerify(function () { return root.motionProgress > 0.05 && root.motionProgress < 0.45; });
+            tryCompare(gestureCatchUp, "running", false, 1000);
+            compare(root.gestureLag, 0);
             fuzzyCompare(root.motionProgress, 0.5, 0.001);
             move("3-up", 240);
             rest();
@@ -335,11 +340,144 @@ Item {
             root.surfacesConfigured = true;
             // Reactive gate releases synchronously without waiting for another vsync.
             compare(root.glideGateActive, false);
-            fuzzyCompare(root.motionProgress, 0.5, 0.001);
+            compare(gestureCatchUp.running, true);
+            verify(root.motionProgress < 0.1);
+            lift("3-up", true);
+            verifyClosed();
+        }
+
+        function test_reverseDuringCatchUpDoesNotOpenAndClearsAtZero() {
+            root.animationStyle = "glide";
+            root.surfacesConfigured = false;
+            root.runGesture("3-up");
+            tryCompare(root, "glideGateActive", true);
             move("3-up", 240);
+            root.surfacesConfigured = true;
+            compare(root.glideGateActive, false);
+            // Let catch-up advance partway before reversing so the displayed
+            // progress is strictly above zero when the fingers pull back.
+            tryVerify(function () { return root.motionProgress > 0.15 && root.motionProgress < 0.55; });
+            var peak = root.motionProgress;
+            for (var step = 1; step <= 6; step++) {
+                move("3-up", 240 - step * 6);
+                wait(16);
+                verify(root.motionProgress <= peak + 0.0001);
+                peak = root.motionProgress;
+            }
+            // Resting past restTime resumes catching up to the paused fingers.
+            tryCompare(gestureCatchUp, "running", false, 1000);
+            compare(root.gestureLag, 0);
+            fuzzyCompare(root.motionProgress, 204 / 300, 0.001);
+
+            // Reversing beyond the 300-unit progress clamp must still pause
+            // catch-up instead of continuing to open while pulling back.
+            lift("3-up", true);
+            verifyClosed();
+            root.surfacesConfigured = false;
+            root.runGesture("3-up");
+            tryCompare(root, "glideGateActive", true);
+            move("3-up", 360);
+            root.surfacesConfigured = true;
+            tryVerify(function () { return root.motionProgress > 0.15 && root.motionProgress < 0.6; });
+            var overPeak = root.motionProgress;
+            for (var back = 1; back <= 4; back++) {
+                move("3-up", 360 - back * 6);
+                wait(16);
+                verify(root.motionProgress <= overPeak + 0.0001);
+                overPeak = root.motionProgress;
+            }
+
+            // Returning to zero mid-catch-up drops the lag so a new upward
+            // swipe responds immediately with no dead zone.
+            move("3-up", 0);
+            compare(root.motionProgress, 0);
+            compare(root.gestureLag, 0);
+            compare(gestureCatchUp.running, false);
+            move("3-up", 90);
+            fuzzyCompare(root.motionProgress, 0.3, 0.001);
+            lift("3-up", true);
+            verifyClosed();
+
+            // Reversing before the gate opens keeps catch-up paused at startup
+            // so retreating fingers do not make the overview open.
+            root.surfacesConfigured = false;
+            root.runGesture("3-up");
+            tryCompare(root, "glideGateActive", true);
+            move("3-up", 240);
+            move("3-up", 180);
+            root.surfacesConfigured = true;
+            compare(root.glideGateActive, false);
+            compare(gestureCatchUp.running, true);
+            for (var retreat = 1; retreat <= 4; retreat++) {
+                wait(16);
+                compare(root.motionProgress, 0);
+                move("3-up", 180 - retreat * 6);
+            }
+            lift("3-up", true);
+            verifyClosed();
+        }
+
+        function test_liftDuringCatchUpHandsOffCleanly_data() {
+            return [
+                { tag: "open", cancelled: false, opens: true },
+                { tag: "cancel", cancelled: true, opens: false }
+            ];
+        }
+
+        function test_liftDuringCatchUpHandsOffCleanly(data) {
+            root.animationStyle = "glide";
+            root.surfacesConfigured = false;
+            root.runGesture("3-up");
+            tryCompare(root, "glideGateActive", true);
+            move("3-up", 210);
+            root.surfacesConfigured = true;
+            compare(gestureCatchUp.running, true);
+            tryVerify(function () { return root.motionProgress > 0.1 && root.motionProgress < 0.55; });
+            rest();
+            var beforeLift = root.motionProgress;
+            verify(beforeLift > 0.1 && beforeLift < 0.68);
+            lift("3-up", data.cancelled);
+            compare(gestureCatchUp.running, false);
+            compare(root.gestureLag, 0);
+            fuzzyCompare(overviewMotionAnimation.from, beforeLift, 0.001);
+            if (data.opens)
+                verifyOpen();
+            else
+                verifyClosed();
+        }
+
+        function test_zeroInitialGapSkipsCatchUp() {
+            root.animationStyle = "glide";
+            root.surfacesConfigured = false;
+            root.runGesture("3-up");
+            tryCompare(root, "glideGateActive", true);
+            root.surfacesConfigured = true;
+            compare(root.glideGateActive, false);
+            compare(gestureCatchUp.running, false);
+            compare(root.gestureLag, 0);
+            move("3-up", 150);
+            fuzzyCompare(root.motionProgress, 0.5, 0.001);
+            lift("3-up", true);
+            verifyClosed();
+        }
+
+        function test_delayedBlurCatchesUpGradually() {
+            root.animationStyle = "fade";
+            root.desktopBackgroundBlur = 8;
+            root.runGesture("3-up");
+            move("3-up", 150);
+            compare(root.surfaceMounted, false);
+            root.backgroundBlurPrimed = true;
+            root.prepareOpenSurface();
+            tryCompare(root, "opened", true);
+            verify(root.motionProgress < 0.15);
+            tryCompare(gestureCatchUp, "running", false, 1000);
+            compare(root.gestureLag, 0);
+            fuzzyCompare(root.motionProgress, 0.5, 0.001);
             rest();
             lift("3-up", false);
             verifyOpen();
+            backgroundBlurSession.running = false;
         }
 
         // Only Glide waits for its surface; other styles start moving at once.
