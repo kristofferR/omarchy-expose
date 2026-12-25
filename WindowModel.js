@@ -225,7 +225,8 @@ function aspectRatioFor(toplevel) {
     var height = Number(size[1]);
     if (size.length < 2 || !isFinite(width) || !isFinite(height) || width <= 0 || height <= 0)
         return 1.6;
-    return Math.max(0.45, Math.min(4, width / height));
+    var ratio = width / height;
+    return isFinite(ratio) && ratio > 0 ? ratio : 1.6;
 }
 
 function searchTextFor(toplevel, ipc) {
