@@ -69,6 +69,8 @@
   "settings.about.version": "Exposé %1",
   "settings.activationDelay": "Activation delay",
   "settings.activationDelay.description": "How long the pointer must stay in a corner. 0 acts on contact.",
+  "settings.alwaysShowWorkspaces": "Always show workspaces",
+  "settings.alwaysShowWorkspaces.description": "Keep workspaces 1 to this number in the strip even while empty, as the bar does. 0 turns off automatic slots.",
   "settings.animationStyle": "Animation style",
   "settings.animationStyle.description": "Choose how the overview opens and closes. Each style remembers its own timing.",
   "settings.animationStyle.descriptionReducedMotion": "Omarchy's animations are off, so the overview appears and disappears at once. Turn them on with omarchy toggle animations.",

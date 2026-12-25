@@ -57,6 +57,8 @@ Item {
     property var reorderTarget: null
     property var animationReplay: null
     property var addedWorkspaces: []
+    property var stills: ({})
+    function clearStills() { root.stills = {}; }
     property real gestureLag: 0
     property bool backgroundBlurPrimed: false
     property bool backgroundBlurFailed: false

@@ -130,8 +130,18 @@ Ui.BorderSurface {
     property real dragY: 0
     property real grabX: 0
     property real grabY: 0
-    // About twice a workspace thumbnail, so the strip stays visible around it.
-    property real dragScale: card.dragging ? Math.min(0.5, Style.space(240) / Math.max(1, card.width)) : 1
+    property real pickupScale: card.dragging ? Math.min(0.5, Style.space(240) / Math.max(1, card.width)) : 1
+    property real stripApproach: 0
+    property real dragScale: {
+        if (!card.dragging)
+            return 1;
+        if (!card.stripApproach || !card.canDragToStrip)
+            return card.pickupScale;
+        // Keep the card recognizable on portrait displays and never enlarge a small card.
+        var width = Math.max(Style.space(96), card.workspaceStrip.thumbWidth * 0.7);
+        var near = Math.min(card.pickupScale, width / Math.max(1, card.width));
+        return card.pickupScale + (near - card.pickupScale) * card.stripApproach;
+    }
     // Escape lets go of the drag.
     readonly property bool dragHeld: card.controller.draggedToplevel === modelData
     onDragHeldChanged: {
@@ -149,11 +159,28 @@ Ui.BorderSurface {
             card.controller.draggedToplevel = null;
         card.dragX = 0;
         card.dragY = 0;
+        card.stripApproach = 0;
         card.controller.reorderTarget = null;
         if (drop && target)
             card.controller.reorderWindow(card.modelData, target);
         if (card.workspaceStrip)
             card.workspaceStrip.endDrag(drop && !target && card.canDragToStrip ? card.modelData : null);
+    }
+
+    // Start at the grab point or the last reorder target, so crossing its
+    // edge doesn't snap the card to a smaller size.
+    function approachStrip(sceneY) {
+        if (!card.canDragToStrip)
+            return 0;
+        if (card.controller.reorderTarget) {
+            cardMouse.stripStartY = Math.min(cardMouse.pressPoint.y, sceneY);
+            return 0;
+        }
+        var strip = card.workspaceStrip;
+        var bottom = strip.mapToItem(null, 0, strip.height).y;
+        var span = Math.max(1, Math.min(Style.space(200), cardMouse.stripStartY - bottom));
+        var t = Math.max(0, Math.min(1, 1 - (sceneY - bottom) / span));
+        return t * t * (3 - 2 * t);
     }
 
     // Aims the drop at the card under a scene point, other than this one.
@@ -360,6 +387,7 @@ Ui.BorderSurface {
         id: cardMouse
         // Scene position of the press, and whether moving it may start a drag.
         property point pressPoint: Qt.point(0, 0)
+        property real stripStartY: 0
         property bool mayDrag: false
         property bool suppressClick: false
         anchors.fill: parent
@@ -370,6 +398,7 @@ Ui.BorderSurface {
             cardMouse.suppressClick = false;
             cardMouse.mayDrag = mouse.button === Qt.LeftButton && card.canDrag;
             cardMouse.pressPoint = cardMouse.mapToItem(null, mouse.x, mouse.y);
+            cardMouse.stripStartY = cardMouse.pressPoint.y;
             card.grabX = mouse.x;
             card.grabY = mouse.y;
         }
@@ -391,6 +420,7 @@ Ui.BorderSurface {
             // From the scene point: the event's local position predates the
             // transform just set.
             card.aimReorder(point);
+            card.stripApproach = card.approachStrip(point.y);
             if (card.canDragToStrip)
                 card.workspaceStrip.dragTo(null, point.x, point.y);
         }
@@ -505,7 +535,7 @@ Ui.BorderSurface {
                     spacing: 0
                     opacity: 0.45
                     // Translucent windows would show it through their capture.
-                    visible: !capture.hasContent
+                    visible: !capture.hasPicture
 
                     CardText {
                         Layout.fillWidth: true
@@ -550,6 +580,10 @@ Ui.BorderSurface {
                     // over; non-landing cards freeze during close to cut GPU churn.
                     WindowCapture {
                         id: capture
+                        keeper: card.controller
+                        stillKey: WindowModel.keyFor(card.modelData)
+                        stillAllowed: !card.offScreen
+                        stillSize: Qt.size(Math.round(previewFrame.width), Math.round(previewFrame.height))
                         anchors.fill: parent
                         source: card.controller.captureSourceFor(card.modelData)
                         live: card.controller.livePreviews && card.controller.surfaceMounted && card.inLayout && !card.closingDead
@@ -912,7 +946,20 @@ Ui.BorderSurface {
 
     }
 
+    // The strip blends from the current pickup frame without interrupting it.
+    Behavior on pickupScale {
+        enabled: targetValue < 1
+        NumberAnimation {
+            // A new drag can interrupt the return animation.
+            from: card.dragScale
+            duration: Style.duration(160)
+            easing.type: Easing.OutCubic
+        }
+    }
+
+    // Only the return animates the combined scale.
     Behavior on dragScale {
+        enabled: targetValue === 1
         NumberAnimation {
             duration: Style.duration(160)
             easing.type: Easing.OutCubic

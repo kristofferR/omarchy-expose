@@ -1,0 +1,55 @@
+#!/bin/bash
+# Exercise the preview still lifecycle with the actual code from Overview.qml
+# and WindowCapture.qml against a stand-in ScreencopyView.
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+test_dir=$(mktemp -d)
+trap 'rm -rf "$test_dir"' EXIT
+
+extract() {
+  local part
+  part=$(sed -n "$2" Overview.qml)
+  if [[ -z $part ]]; then
+    echo "stills check: could not extract $1 from Overview.qml" >&2
+    exit 1
+  fi
+  printf '%s\n' "$part" >> "$test_dir/overview.qml"
+}
+
+extract "stills" '/^    property var stills: /p'
+extract "stillSession" '/^    property int stillSession: /p'
+extract "stillsNeeded" '/^    signal stillsNeeded(/p'
+for function in clearStills clearStill recordStill finishStillBatch captureStillsBefore moveToWorkspace requestClose luaString luaMonitorName; do
+  extract "$function()" "/^    function $function(/,/^    }\$/p"
+done
+for object in stillBatchTimeout stillsExpiry; do
+  extract "$object" "/^    Timer {\$/{N;/id: $object\$/{:a;N;/\n    }\$/!ba;p}}"
+done
+
+# Stand-in WindowCapture using Item instead of Quickshell's ScreencopyView so
+# offscreen tests can drive hasContent and async grabToImage directly.
+sed \
+  -e '/^import Quickshell\.Wayland$/d' \
+  -e 's/^ScreencopyView {$/Item {/' \
+  -e '/^    captureSource:/d' \
+  -e '/^    paintCursor:/d' \
+  -e '/^    onStopped:/d' \
+  -e '/^    required property var source$/a\    property bool hasContent: true\n    property var customGrab: null\n    function grabToImage(cb, size) {\n        if (typeof customGrab === "function") return customGrab(cb, size);\n        return false;\n    }' \
+  WindowCapture.qml > "$test_dir/MockCapture.qml"
+
+cp WindowModel.js "$test_dir/"
+cat > "$test_dir/Hyprland.js" <<'JS'
+.pragma library
+var dispatched = [];
+function dispatch(lua) { dispatched.push(lua); }
+JS
+
+while IFS= read -r line; do
+  if [[ $line == '// OVERVIEW CODE' ]]; then
+    cat "$test_dir/overview.qml"
+  else
+    printf '%s\n' "$line"
+  fi
+done < tests/runtime/stills.qml > "$test_dir/tst_stills.qml"
+
+QT_QPA_PLATFORM=offscreen timeout 15s /usr/lib/qt6/bin/qmltestrunner -input "$test_dir/tst_stills.qml"
