@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Layouts
+import QtTest as Test
 import Quickshell
 import qs.Commons
 import qs.Commons as Commons
@@ -8,6 +9,7 @@ ShellRoot {
     id: test
     property int phase: 0
     WindowBorders { id: windowBorders }
+    Test.TestEvent { id: pointer }
     // The plugin's catalogs, in the language check-theme-runtime pins.
     Commons.Translations { id: catalogStrings; directory: Qt.resolvedUrl("i18n") }
     // Wraps every key in «», so text that does not come from the catalogs
@@ -140,6 +142,9 @@ ShellRoot {
         property var allToplevels: []
         property int modelRevision: 0
         property var moves: []
+        property bool dragToWorkspaces: true
+        property var draggedToplevel: null
+        property var reorderTarget: null
         function stripWorkspacesForScreen(name) { return stripWorkspaces[name] || []; }
         function activeWorkspaceIdForScreen(name) { return name === "right" ? 11 : 1; }
         function newWorkspaceIdForScreen(name) { return name === "right" ? 12 : 3; }
@@ -213,7 +218,7 @@ ShellRoot {
         window.width = index < 6 ? 1240 : (index < 12 ? 680 : 480);
         window.height = index < 6 ? 1040 : 760;
         samples.visible = false;
-        card.visible = false;
+        controller.closingDeadToplevels = [card.modelData];
     }
     TextMetrics { id: labelProbe }
     // A toggle's state label ends before its switch, in either state.
@@ -323,6 +328,11 @@ ShellRoot {
         window.width = 1240;
         settings.visible = false;
         strip.visible = true;
+        controller.settingsOpen = false;
+        card.workspaceStrip = strip;
+        controller.closingDeadToplevels = [];
+        card.screenToplevels = [card.modelData, {address: "a2"}];
+        card.windowLayout = [Qt.rect(960, 230, 240, 160), Qt.rect(680, 230, 240, 160)];
     }
     function checkStripDrops() {
         var top = card.modelData;
@@ -336,13 +346,26 @@ ShellRoot {
         require(strip.dropTarget === 2 && strip.dropDisplay === "", "a workspace is a drop target");
         strip.endDrag(null);
         require(controller.moves.length === 1 && strip.dropTarget === null, "a cancelled drag moves nothing");
-        dragOverStrip("right");
+        // Drag across the top row, then up to the display selector.
+        pointer.mousePress(canvas, 1080, 300, Qt.LeftButton, Qt.NoModifier, 5);
+        pointer.mouseMove(canvas, 800, 231, 5, Qt.LeftButton, Qt.NoModifier);
+        require(controller.reorderTarget && card.dragScale === card.pickupScale, "no shrinking over a reorder target");
+        pointer.mouseMove(canvas, 800, 229, 5, Qt.LeftButton, Qt.NoModifier);
+        require(!controller.reorderTarget && Math.abs(card.dragScale - card.pickupScale) < 0.01,
+            "crossing the reorder edge keeps the current pickup frame");
+        pointer.mouseMove(canvas, 600, (231 + strip.y + strip.height) / 2, 5, Qt.LeftButton, Qt.NoModifier);
+        require(Math.abs(card.stripApproach - 0.5) < 0.02 && card.dragScale < card.pickupScale, "shrink immediately halfway to the strip");
+        var point = stripPoint("right");
+        pointer.mouseMove(strip, point.x, point.y, 5, Qt.LeftButton, Qt.NoModifier);
+        require(strip.dropDisplay === "right" && card.stripApproach === 1, "a fast drag reaches the strip at full shrink");
     }
     function checkStripHold() {
         var top = card.modelData;
         require(strip.shownScreenName === "right" && strip.workspaces.length === 1, "holding a card over a display shows its workspaces");
-        dragOverStrip(11);
-        strip.endDrag(top);
+        require(Math.abs(card.width * card.dragScale - Style.space(96)) < 0.01, "portrait thumbnails keep the drag readable");
+        var point = stripPoint(11);
+        pointer.mouseRelease(strip, point.x, point.y, Qt.LeftButton, Qt.NoModifier, 5);
+        require(!card.dragging && card.stripApproach === 0, "release clears the strip approach");
         dragOverStrip("new");
         strip.endDrag(top);
         require(controller.moves.slice(1).join() === "11 on right,new on right", "drops land on the shown display");
@@ -418,7 +441,7 @@ ShellRoot {
         controller.closingDeadToplevels = [card.modelData];
         require(card.closingDead === true && card.visible === false, "a window destroyed during close marks and hides only its card");
         controller.closingDeadToplevels = [];
-        require(card.closingDead === false, "clearing closingDeadToplevels clears the dead-card flag");
+        require(!card.closingDead && card.visible, "clearing closingDeadToplevels restores the card");
         card.glideStart = null;
         controller.opened = false;
     }
@@ -453,7 +476,6 @@ ShellRoot {
         window.width = 1240;
         window.height = 1040;
         settings.visible = true;
-        card.visible = true;
         for (var index = 0; index < 6; index++) {
             controller.settingsCategoryIndex = index;
             var found = untranslatedText(settings, []).concat(untranslatedText(card, []));
