@@ -174,6 +174,9 @@ var specs = {
     // Only applies while the workspace strip is shown.
     workspaceDrag: { fallback: true },
     workspaceStripIcons: { fallback: false },
+    // Slots 1 to this many always show in the strip, existing or not; 0 shows
+    // only the workspaces Hyprland has.
+    workspaceStripMinimum: { fallback: 0, min: 0, max: 10 },
     reorderWindows: { fallback: true }
 };
 

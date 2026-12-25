@@ -38,6 +38,8 @@ Item {
     property var closingDeadToplevels: []
     property string keyboardScreenName: ""
     property var addedWorkspaces: []
+    property var stills: ({})
+    function clearStills() { root.stills = {}; }
     property var animationReplay: null
     property var glideLandingTop: null
     property var glideLandingWorkspaces: ({})
@@ -45,6 +47,7 @@ Item {
     // From the gestures that follow the fingers, which open() and startDismiss() release.
     property var gestureTrack: null
     function releaseGestureTrack() {}
+    function stopGestureCatchUp() {}
     function cancelWorkspaceSwipe() {}
     QtObject { id: gestureTrackTimeout; function stop() {} }
     function payloadOptions() { return {}; }

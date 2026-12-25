@@ -335,9 +335,9 @@ Item {
     }
 
     // The gesture the overview follows while the fingers are down, as
-    // { slot, opening, progress, velocity, samples, time, timedProgress }; see
-    // Gestures.js. The time is Hyprland's, of the movement the speed was last
-    // measured at, and timedProgress is where the fingers stood then.
+    // { slot, opening, distance, reversingAt, progress, velocity, samples, time, timedProgress };
+    // see Gestures.js. The time is Hyprland's, of the movement the speed was
+    // last measured at, and timedProgress is where the fingers stood then.
     property var gestureTrack: null
 
     function beginGestureTrack(slot, opening) {
@@ -346,6 +346,8 @@ Item {
         root.gestureTrack = {
             slot: slot,
             opening: opening,
+            distance: 0,
+            reversingAt: -1,
             progress: tracker.progress,
             velocity: tracker.velocity,
             samples: tracker.samples,
@@ -360,7 +362,31 @@ Item {
         if (!track || track.slot !== slot)
             return;
         gestureTrackTimeout.restart();
-        Gestures.recordVelocity(track, Gestures.progressFor(distance, track.opening), time);
+        var rawDistance = Number(distance);
+        var progress = Gestures.progressFor(rawDistance, track.opening);
+        Gestures.recordVelocity(track, progress, time);
+        var previousDistance = track.distance;
+        if (isFinite(rawDistance)) {
+            track.distance = rawDistance;
+            if (rawDistance < previousDistance)
+                track.reversingAt = Date.now();
+            else if (rawDistance > previousDistance)
+                track.reversingAt = -1;
+        }
+        if (gestureCatchUp.running && isFinite(rawDistance)) {
+            if (rawDistance < previousDistance) {
+                root.gestureLag = Math.min(root.gestureLag, progress);
+                if (root.gestureLag <= 0.001) {
+                    root.stopGestureCatchUp();
+                } else {
+                    gestureCatchUp.from = root.gestureLag;
+                    gestureCatchUp.done = 0;
+                    gestureCatchUp.pauseRemaining = Gestures.restTime / 1000;
+                }
+            } else if (rawDistance > previousDistance) {
+                gestureCatchUp.pauseRemaining = 0;
+            }
+        }
         root.applyGestureTrack();
     }
 
@@ -372,7 +398,57 @@ Item {
             return;
         overviewMotionAnimation.stop();
         // Short of settled, so the cards keep their motion until the fingers lift.
-        root.motionProgress = Math.min(0.998, track.progress);
+        root.motionProgress = Math.max(0, Math.min(0.998, track.progress - root.gestureLag));
+    }
+
+    // How far the overview is behind the fingers. It can only start once
+    // its surface is up and the windows are captured, and a quick swipe is
+    // nearly over by then; standing at the fingers at once was a jump from
+    // closed to open. It closes the distance softly instead.
+    property real gestureLag: 0
+    FrameAnimation {
+        id: gestureCatchUp
+        property real from: 0
+        property real done: 0
+        property real pauseRemaining: 0
+        running: false
+        onTriggered: {
+            if (!root.gestureTrack) {
+                root.stopGestureCatchUp();
+                return;
+            }
+            // A slow frame must not swallow the movement it was meant to show.
+            var dt = Math.min(gestureCatchUp.frameTime, 0.034);
+            if (gestureCatchUp.pauseRemaining > 0) {
+                gestureCatchUp.pauseRemaining = Math.max(0, gestureCatchUp.pauseRemaining - dt);
+                return;
+            }
+            gestureCatchUp.done = Math.min(1, gestureCatchUp.done + dt / 0.26);
+            var left = 1 - gestureCatchUp.done;
+            root.gestureLag = gestureCatchUp.from * left * left * left;
+            if (gestureCatchUp.done >= 1)
+                root.stopGestureCatchUp();
+            root.applyGestureTrack();
+        }
+    }
+    function startGestureCatchUp() {
+        var lag = Math.max(0, root.gestureTrack.progress - root.motionProgress);
+        if (lag <= 0.001 || Style.reduceMotion) {
+            root.stopGestureCatchUp();
+            return;
+        }
+        gestureCatchUp.from = lag;
+        gestureCatchUp.done = 0;
+        var reverseElapsed = root.gestureTrack.reversingAt >= 0 ? Date.now() - root.gestureTrack.reversingAt : Gestures.restTime;
+        gestureCatchUp.pauseRemaining = reverseElapsed >= 0 && reverseElapsed < Gestures.restTime
+            ? (Gestures.restTime - reverseElapsed) / 1000 : 0;
+        root.gestureLag = lag;
+        gestureCatchUp.restart();
+    }
+    function stopGestureCatchUp() {
+        gestureCatchUp.stop();
+        gestureCatchUp.pauseRemaining = 0;
+        root.gestureLag = 0;
     }
 
     // Without a time, when Hyprland never said the fingers lifted, they count
@@ -389,22 +465,19 @@ Item {
             root.dismiss();
             return;
         }
-        root.gestureTrack = null;
-        gestureTrackTimeout.stop();
-        // An opening still on its way to the screen animates in by itself.
-        if (root.opened && root.surfaceMounted && !root.glideGateActive)
-            root.animateMotionTo(1);
+        root.releaseGestureTrack();
     }
 
-    // Stops following a gesture without finishing it the fingers' way: when
-    // something else takes over the overview, it settles back open from
-    // wherever the fingers left it. An opening still on its way to the
+    // Stops following a gesture and settles the overview back open from
+    // wherever the fingers left it, both when the fingers lift to open and
+    // when something else takes over. An opening still on its way to the
     // screen animates in by itself.
     function releaseGestureTrack() {
         if (!root.gestureTrack)
             return;
         root.gestureTrack = null;
         gestureTrackTimeout.stop();
+        root.stopGestureCatchUp();
         if (root.opened && root.surfaceMounted && !root.glideGateActive)
             root.animateMotionTo(1);
     }
@@ -756,6 +829,7 @@ Item {
     readonly property bool workspaceDrag: SettingsSchema.read(root.pluginEntry, "workspaceDrag")
     readonly property bool dragToWorkspaces: root.workspaceStrip && root.workspaceDrag
     readonly property bool workspaceStripIcons: SettingsSchema.read(root.pluginEntry, "workspaceStripIcons")
+    readonly property int workspaceStripMinimum: SettingsSchema.read(root.pluginEntry, "workspaceStripMinimum")
     readonly property bool reorderWindows: SettingsSchema.read(root.pluginEntry, "reorderWindows")
     // Turning reordering off goes back to the desktop's order.
     onReorderWindowsChanged: {
@@ -821,6 +895,8 @@ Item {
     readonly property var allWorkspaces: Hyprland.workspaces ? Hyprland.workspaces.values : []
     // Workspaces added with + that have no window yet; see WorkspaceModel.placeholder.
     property var addedWorkspaces: []
+    // The placeholders for always-shown slots; see WorkspaceModel.minimumPlaceholders.
+    property var minimumWorkspaceCache: ({})
     // Omarchy's record of which block of ten workspace ids each monitor owns.
     property string workspaceBlocks: ""
     property bool previewSlowMotion: false
@@ -919,8 +995,10 @@ Item {
         workspaceGestureProbe.running = true;
     }
     onSurfaceMountedChanged: {
-        if (!root.surfaceMounted)
+        if (!root.surfaceMounted) {
             root.glideFading = false;
+            root.clearStills();
+        }
     }
     readonly property bool surfacesConfigured: {
         if (!root.surfaceMounted)
@@ -1194,6 +1272,7 @@ Item {
         root.reorderTarget = null;
         root.animationReplay = null;
         root.addedWorkspaces = [];
+        root.clearStills();
         var blurRestoreInFlight = root.backgroundBlurReleasePhase === 1 && backgroundBlurSession.running;
         if (!blurRestoreInFlight)
             root.backgroundBlurReleasePhase = 0;
@@ -1267,6 +1346,7 @@ Item {
         var followed = !!root.gestureTrack;
         root.gestureTrack = null;
         gestureTrackTimeout.stop();
+        root.stopGestureCatchUp();
         if ((root.opened || root.openingPending) && root.surfaceMounted && !root.closingCardToplevels) {
             var heldWorkspaces = Object.create(null);
             var heldCards = Object.create(null);
@@ -1656,6 +1736,7 @@ Item {
                 root.slideMotionDirection = String(root.slideDirection["in"]);
             root.motionTarget = 1;
             root.motionEpoch++;
+            root.startGestureCatchUp();
             root.applyGestureTrack();
             return;
         }
@@ -2437,8 +2518,14 @@ Item {
     }
 
     function stripWorkspacesForScreen(screenName) {
-        return WorkspaceModel.withPlaceholders(WorkspaceModel.stripWorkspaces(root.allWorkspaces, screenName),
-            root.addedWorkspaces, screenName);
+        return WorkspaceModel.withPlaceholders(root.allWorkspaces,
+            root.minimumWorkspacesForScreen(screenName).concat(root.addedWorkspaces), screenName);
+    }
+
+    // The slots the strip always shows on a display, as placeholders.
+    function minimumWorkspacesForScreen(screenName) {
+        return WorkspaceModel.minimumPlaceholders(root.workspaceStripMinimum, root.blockForScreen(screenName),
+            screenName, root.minimumWorkspaceCache);
     }
 
     // + adds an empty workspace to the strip and keeps the overview open.
@@ -2458,7 +2545,8 @@ Item {
     }
 
     function newWorkspaceIdForScreen(screenName) {
-        var ids = root.allWorkspaces.concat(root.addedWorkspaces).map(function (workspace) { return Number(workspace.id); });
+        var ids = root.allWorkspaces.concat(root.addedWorkspaces, root.minimumWorkspacesForScreen(screenName))
+            .map(function (workspace) { return Number(workspace.id); });
         return WorkspaceModel.newWorkspaceId(ids, root.blockForScreen(screenName));
     }
 
@@ -2504,9 +2592,11 @@ Item {
         var windowMonitor = top.monitor ? String(top.monitor.name || "") : "";
         if (!exists && monitor && windowMonitor !== monitor)
             lua += "; hl.dispatch(hl.dsp.workspace.move({ workspace = '" + id + "', monitor = '" + monitor + "' }))";
-        Hyprland.dispatch("(function() " + lua + " end)");
-        // Hyprland reports where the window now sits on the next refresh.
-        movedWindowRefresh.restart();
+        root.captureStillsBefore(function () {
+            Hyprland.dispatch("(function() " + lua + " end)");
+            // Hyprland reports where the window now sits on the next refresh.
+            movedWindowRefresh.restart();
+        });
     }
 
     // Also restarted when the session's windows change.
@@ -2687,6 +2777,163 @@ Item {
         return WindowModel.waylandFor(top);
     }
 
+    // Hyprland ends the capture of a window that moves to another workspace or
+    // gets another size, and the next takes a moment to start. A still of each
+    // visible capture, taken just before a move or close, stands in until live
+    // capture returns: { result, area } entries keyed by WindowModel.keyFor.
+    property var stills: ({})
+    property int stillSession: 0
+    signal stillsNeeded(var batch)
+
+    function clearStills() {
+        root.stillSession++;
+        stillsExpiry.stop();
+        if (Object.keys(root.stills).length > 0)
+            root.stills = {};
+    }
+
+    function clearStill(key) {
+        if (!key || !Object.prototype.hasOwnProperty.call(root.stills, key))
+            return;
+        var next = Object.assign({}, root.stills);
+        delete next[key];
+        root.stills = next;
+        if (Object.keys(next).length === 0)
+            stillsExpiry.stop();
+    }
+
+    function recordStill(batch, key, result, area) {
+        if (!batch || batch.finished)
+            return;
+        if (result && result.url && String(result.url).length > 0
+                && batch.session === root.stillSession && root.opened && root.surfaceMounted) {
+            var previous = batch.entries[key];
+            if (!previous || area >= previous.area) {
+                batch.entries[key] = { result: result, area: area };
+                batch.hasEntries = true;
+            }
+        }
+        batch.pending = Math.max(0, batch.pending - 1);
+        if (batch.pending === 0)
+            root.finishStillBatch(batch);
+    }
+
+    function finishStillBatch(batch) {
+        if (!batch || batch.finished)
+            return;
+        batch.finished = true;
+        stillBatchTimeout.batches = stillBatchTimeout.batches.filter(function (entry) { return !entry.finished; });
+        if (stillBatchTimeout.batches.length === 0)
+            stillBatchTimeout.stop();
+        if (batch.hasEntries && batch.session === root.stillSession && root.opened && root.surfaceMounted) {
+            var now = Date.now();
+            var expiresAt = now + stillsExpiry.lifetime;
+            var next = Object.assign({}, root.stills);
+            var keys = Object.keys(batch.entries);
+            for (var index = 0; index < keys.length; index++) {
+                var key = keys[index];
+                var entry = batch.entries[key];
+                next[key] = { result: entry.result, area: entry.area, expiresAt: expiresAt };
+            }
+            root.stills = next;
+            stillsExpiry.schedule(now);
+        }
+        if (typeof batch.action === "function")
+            batch.action();
+    }
+
+    function captureStillsBefore(action, skipKey) {
+        var batch = {
+            session: root.stillSession,
+            skipKey: skipKey || "",
+            pending: 0,
+            finished: false,
+            hasEntries: false,
+            entries: {},
+            deadline: 0,
+            action: action
+        };
+        if (root.opened && root.surfaceMounted)
+            root.stillsNeeded(batch);
+        if (batch.pending <= 0) {
+            action();
+            return;
+        }
+        batch.deadline = Date.now() + 80;
+        stillBatchTimeout.batches.push(batch);
+        if (!stillBatchTimeout.running) {
+            stillBatchTimeout.interval = 80;
+            stillBatchTimeout.start();
+        }
+    }
+
+    // Bounded wait so a stalled grab never delays a window move or close.
+    Timer {
+        id: stillBatchTimeout
+        property var batches: []
+        interval: 80
+        onTriggered: {
+            var now = Date.now();
+            var snapshot = stillBatchTimeout.batches.slice();
+            for (var index = 0; index < snapshot.length; index++) {
+                var batch = snapshot[index];
+                if (!batch.finished && batch.deadline <= now)
+                    root.finishStillBatch(batch);
+            }
+            stillBatchTimeout.batches = stillBatchTimeout.batches.filter(function (entry) { return !entry.finished; });
+            var nextDelay = 0;
+            for (var i = 0; i < stillBatchTimeout.batches.length; i++) {
+                var left = Math.max(1, stillBatchTimeout.batches[i].deadline - now);
+                if (nextDelay === 0 || left < nextDelay)
+                    nextDelay = left;
+            }
+            if (nextDelay > 0) {
+                stillBatchTimeout.interval = nextDelay;
+                stillBatchTimeout.restart();
+            }
+        }
+    }
+
+    // Drop unused stills whose captures never went away, so they do not stay
+    // resident or mask a later unrelated capture loss.
+    Timer {
+        id: stillsExpiry
+        property int lifetime: 5000
+        interval: lifetime
+        function schedule(now) {
+            var keys = Object.keys(root.stills);
+            var earliest = 0;
+            for (var index = 0; index < keys.length; index++) {
+                var expiry = root.stills[keys[index]].expiresAt || 0;
+                if (earliest === 0 || expiry < earliest)
+                    earliest = expiry;
+            }
+            if (earliest === 0) {
+                stillsExpiry.stop();
+                return;
+            }
+            stillsExpiry.interval = Math.max(1, earliest - now);
+            stillsExpiry.restart();
+        }
+        onTriggered: {
+            var now = Date.now();
+            var keys = Object.keys(root.stills);
+            var next = {};
+            var removed = false;
+            for (var index = 0; index < keys.length; index++) {
+                var key = keys[index];
+                var entry = root.stills[key];
+                if (entry.expiresAt && entry.expiresAt > now)
+                    next[key] = entry;
+                else
+                    removed = true;
+            }
+            if (removed)
+                root.stills = next;
+            stillsExpiry.schedule(now);
+        }
+    }
+
     function requestClose(top) {
         if (root.workspaceSwipe)
             return;
@@ -2694,10 +2941,14 @@ Item {
         if (!wayland || typeof wayland.close !== "function")
             return;
         root.animationReplay = null;
-        root.closingToplevels = root.closingToplevels.concat([top]);
-        closingRelease.restart();
-        // Sent after the captures have let go of the window.
-        Qt.callLater(function () { wayland.close(); });
+        var closedKey = WindowModel.keyFor(top);
+        root.captureStillsBefore(function () {
+            root.closingToplevels = root.closingToplevels.concat([top]);
+            closingRelease.restart();
+            root.clearStill(closedKey);
+            // Sent after the captures have let go of the window.
+            Qt.callLater(function () { wayland.close(); });
+        }, closedKey);
     }
 
     // A window that is still open, such as one asking to save first, gets its
@@ -3609,6 +3860,7 @@ Item {
         function workspaceStrip(mode: string): string { return root.setSettingFromIpc("workspaceStrip", mode); }
         function workspaceDrag(mode: string): string { return root.setSettingFromIpc("workspaceDrag", mode); }
         function workspaceStripIcons(mode: string): string { return root.setSettingFromIpc("workspaceStripIcons", mode); }
+        function workspaceStripMinimum(value: real): string { return root.setSettingFromIpc("workspaceStripMinimum", value); }
         function reorderWindows(mode: string): string { return root.setSettingFromIpc("reorderWindows", mode); }
         // What the overview is doing now, as JSON, for scripts and live checks.
         // The filter, windows, and selection describe the open overview only.
@@ -4412,9 +4664,8 @@ Item {
                     return rect ? Qt.rect(offsetX + rect.x, offsetY + rect.y, rect.width, rect.height) : null;
                 });
             }
-            // A Repeater over a JS array rebuilds every delegate when the array
-            // is reassigned, and with it every screencopy capture and layer
-            // texture. Cards are therefore created from every window on this
+            // Building a card starts its screencopy capture and layer texture
+            // from nothing. Cards are therefore created from every window on this
             // screen and only hidden by the filter, and the list is reassigned
             // solely when its membership changes.
             readonly property var cardToplevelsSource: {
@@ -4427,8 +4678,8 @@ Item {
                 if (root.sameToplevels(overviewWindow.cardToplevels, overviewWindow.cardToplevelsSource))
                     return;
                 overviewWindow.cardToplevels = overviewWindow.cardToplevelsSource;
-                // The Repeater has rebuilt every card by now. Thumbnails look
-                // the new ones up once, not once for each card added or removed.
+                // The Repeater has its new cards by now. Thumbnails look
+                // them up once, not once for each card added or removed.
                 overviewWindow.cardsRevision++;
             }
 
@@ -4744,7 +4995,11 @@ Item {
 
                             Repeater {
                                 id: cardRepeater
-                                model: overviewWindow.cardToplevels
+                                // Keeps the cards, and their captures, of the
+                                // windows that stay.
+                                model: ScriptModel {
+                                    values: overviewWindow.cardToplevels
+                                }
                                 onItemAdded: function (index, item) {
                                     overviewWindow.cards[WindowModel.keyFor(item.modelData)] = item; // qmllint disable missing-property
                                 }

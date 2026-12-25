@@ -39,6 +39,13 @@ Item {
     property var selectedToplevel: null
     property var allWorkspaces: []
     property var addedWorkspaces: []
+    property int workspaceStripMinimum: 0
+    property var minimumWorkspaceCache: ({})
+    function minimumWorkspacesForScreen(screenName) {
+        return WorkspaceModel.minimumPlaceholders(
+            root.workspaceStripMinimum, screenName, "", root.allWorkspaces,
+            root.addedWorkspaces, root.minimumWorkspaceCache);
+    }
     property var allToplevels: []
     property var sessionToplevels: []
     property var sessionIpc: ({})
@@ -91,6 +98,8 @@ Item {
     function clearPreview() {}
     function focusKeyboardSurface() { focusKeyboardCalls++; }
     function refreshHyprlandState() { refreshCalls++; }
+    function captureStillsBefore(action) { action(); }
+    function clearStill() {}
 
 // WORKSPACE SWIPE LIFECYCLE
 
