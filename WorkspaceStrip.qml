@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Effects
+import Quickshell
 import "ScreenLayout.js" as ScreenLayout
 import "WindowModel.js" as WindowModel
 import "WorkspaceModel.js" as WorkspaceModel
@@ -250,7 +251,9 @@ Item {
                         }
 
                         Repeater {
-                            model: thumb.windows
+                            model: ScriptModel {
+                                values: thumb.windows
+                            }
 
                             delegate: Item {
                                 id: thumbWindow
@@ -290,6 +293,10 @@ Item {
                                 Component {
                                     id: ownCapture
                                     WindowCapture {
+                                        keeper: strip.controller
+                                        stillKey: WindowModel.keyFor(thumbWindow.modelData)
+                                        stillAllowed: !WindowModel.isOffScreen(thumbWindow.modelData, strip.controller.monitorPlaces)
+                                        stillSize: Qt.size(Math.round(thumbWindow.width * 2), Math.round(thumbWindow.height * 2))
                                         source: strip.controller.captureSourceFor(thumbWindow.modelData)
                                         live: strip.controller.livePreviews && strip.controller.opened
                                     }

@@ -615,8 +615,10 @@ Item {
         workspaceGestureProbe.running = true;
     }
     onSurfaceMountedChanged: {
-        if (!root.surfaceMounted)
+        if (!root.surfaceMounted) {
             root.glideFading = false;
+            root.clearStills();
+        }
         root.notifyWorkspaceGesture(root.surfaceMounted);
     }
     readonly property bool surfacesConfigured: {
@@ -889,6 +891,7 @@ Item {
         root.reorderTarget = null;
         root.animationReplay = null;
         root.addedWorkspaces = [];
+        root.clearStills();
         var blurRestoreInFlight = root.backgroundBlurReleasePhase === 1 && backgroundBlurSession.running;
         if (!blurRestoreInFlight)
             root.backgroundBlurReleasePhase = 0;
@@ -2199,9 +2202,11 @@ Item {
         var windowMonitor = top.monitor ? String(top.monitor.name || "") : "";
         if (!exists && monitor && windowMonitor !== monitor)
             lua += "; hl.dispatch(hl.dsp.workspace.move({ workspace = '" + id + "', monitor = '" + monitor + "' }))";
-        Hyprland.dispatch("(function() " + lua + " end)");
-        // Hyprland reports where the window now sits on the next refresh.
-        movedWindowRefresh.restart();
+        root.captureStillsBefore(function () {
+            Hyprland.dispatch("(function() " + lua + " end)");
+            // Hyprland reports where the window now sits on the next refresh.
+            movedWindowRefresh.restart();
+        });
     }
 
     // Also restarted when the session's windows change.
@@ -2371,15 +2376,176 @@ Item {
         return WindowModel.waylandFor(top);
     }
 
+    // Hyprland ends the capture of a window that moves to another workspace or
+    // gets another size, and the next takes a moment to start. A still of each
+    // visible capture, taken just before a move or close, stands in until live
+    // capture returns: { result, area } entries keyed by WindowModel.keyFor.
+    property var stills: ({})
+    property int stillSession: 0
+    signal stillsNeeded(var batch)
+
+    function clearStills() {
+        root.stillSession++;
+        stillsExpiry.stop();
+        if (Object.keys(root.stills).length > 0)
+            root.stills = {};
+    }
+
+    function clearStill(key) {
+        if (!key || !Object.prototype.hasOwnProperty.call(root.stills, key))
+            return;
+        var next = Object.assign({}, root.stills);
+        delete next[key];
+        root.stills = next;
+        if (Object.keys(next).length === 0)
+            stillsExpiry.stop();
+    }
+
+    function recordStill(batch, key, result, area) {
+        if (!batch || batch.finished)
+            return;
+        if (result && result.url && String(result.url).length > 0
+                && batch.session === root.stillSession && root.opened && root.surfaceMounted) {
+            var previous = batch.entries[key];
+            if (!previous || area >= previous.area) {
+                batch.entries[key] = { result: result, area: area };
+                batch.hasEntries = true;
+            }
+        }
+        batch.pending = Math.max(0, batch.pending - 1);
+        if (batch.pending === 0)
+            root.finishStillBatch(batch);
+    }
+
+    function finishStillBatch(batch) {
+        if (!batch || batch.finished)
+            return;
+        batch.finished = true;
+        stillBatchTimeout.batches = stillBatchTimeout.batches.filter(function (entry) { return !entry.finished; });
+        if (stillBatchTimeout.batches.length === 0)
+            stillBatchTimeout.stop();
+        if (batch.hasEntries && batch.session === root.stillSession && root.opened && root.surfaceMounted) {
+            var now = Date.now();
+            var expiresAt = now + stillsExpiry.lifetime;
+            var next = Object.assign({}, root.stills);
+            var keys = Object.keys(batch.entries);
+            for (var index = 0; index < keys.length; index++) {
+                var key = keys[index];
+                var entry = batch.entries[key];
+                next[key] = { result: entry.result, area: entry.area, expiresAt: expiresAt };
+            }
+            root.stills = next;
+            stillsExpiry.schedule(now);
+        }
+        if (typeof batch.action === "function")
+            batch.action();
+    }
+
+    function captureStillsBefore(action, skipKey) {
+        var batch = {
+            session: root.stillSession,
+            skipKey: skipKey || "",
+            pending: 0,
+            finished: false,
+            hasEntries: false,
+            entries: {},
+            deadline: 0,
+            action: action
+        };
+        if (root.opened && root.surfaceMounted)
+            root.stillsNeeded(batch);
+        if (batch.pending <= 0) {
+            action();
+            return;
+        }
+        batch.deadline = Date.now() + 80;
+        stillBatchTimeout.batches.push(batch);
+        if (!stillBatchTimeout.running) {
+            stillBatchTimeout.interval = 80;
+            stillBatchTimeout.start();
+        }
+    }
+
+    // Bounded wait so a stalled grab never delays a window move or close.
+    Timer {
+        id: stillBatchTimeout
+        property var batches: []
+        interval: 80
+        onTriggered: {
+            var now = Date.now();
+            var snapshot = stillBatchTimeout.batches.slice();
+            for (var index = 0; index < snapshot.length; index++) {
+                var batch = snapshot[index];
+                if (!batch.finished && batch.deadline <= now)
+                    root.finishStillBatch(batch);
+            }
+            stillBatchTimeout.batches = stillBatchTimeout.batches.filter(function (entry) { return !entry.finished; });
+            var nextDelay = 0;
+            for (var i = 0; i < stillBatchTimeout.batches.length; i++) {
+                var left = Math.max(1, stillBatchTimeout.batches[i].deadline - now);
+                if (nextDelay === 0 || left < nextDelay)
+                    nextDelay = left;
+            }
+            if (nextDelay > 0) {
+                stillBatchTimeout.interval = nextDelay;
+                stillBatchTimeout.restart();
+            }
+        }
+    }
+
+    // Drop unused stills whose captures never went away, so they do not stay
+    // resident or mask a later unrelated capture loss.
+    Timer {
+        id: stillsExpiry
+        property int lifetime: 5000
+        interval: lifetime
+        function schedule(now) {
+            var keys = Object.keys(root.stills);
+            var earliest = 0;
+            for (var index = 0; index < keys.length; index++) {
+                var expiry = root.stills[keys[index]].expiresAt || 0;
+                if (earliest === 0 || expiry < earliest)
+                    earliest = expiry;
+            }
+            if (earliest === 0) {
+                stillsExpiry.stop();
+                return;
+            }
+            stillsExpiry.interval = Math.max(1, earliest - now);
+            stillsExpiry.restart();
+        }
+        onTriggered: {
+            var now = Date.now();
+            var keys = Object.keys(root.stills);
+            var next = {};
+            var removed = false;
+            for (var index = 0; index < keys.length; index++) {
+                var key = keys[index];
+                var entry = root.stills[key];
+                if (entry.expiresAt && entry.expiresAt > now)
+                    next[key] = entry;
+                else
+                    removed = true;
+            }
+            if (removed)
+                root.stills = next;
+            stillsExpiry.schedule(now);
+        }
+    }
+
     function requestClose(top) {
         var wayland = WindowModel.waylandFor(top);
         if (!wayland || typeof wayland.close !== "function")
             return;
         root.animationReplay = null;
-        root.closingToplevels = root.closingToplevels.concat([top]);
-        closingRelease.restart();
-        // Sent after the captures have let go of the window.
-        Qt.callLater(function () { wayland.close(); });
+        var closedKey = WindowModel.keyFor(top);
+        root.captureStillsBefore(function () {
+            root.closingToplevels = root.closingToplevels.concat([top]);
+            closingRelease.restart();
+            root.clearStill(closedKey);
+            // Sent after the captures have let go of the window.
+            Qt.callLater(function () { wayland.close(); });
+        }, closedKey);
     }
 
     // A window that is still open, such as one asking to save first, gets its
@@ -4030,9 +4196,8 @@ Item {
                     return rect ? Qt.rect(offsetX + rect.x, offsetY + rect.y, rect.width, rect.height) : null;
                 });
             }
-            // A Repeater over a JS array rebuilds every delegate when the array
-            // is reassigned, and with it every screencopy capture and layer
-            // texture. Cards are therefore created from every window on this
+            // Building a card starts its screencopy capture and layer texture
+            // from nothing. Cards are therefore created from every window on this
             // screen and only hidden by the filter, and the list is reassigned
             // solely when its membership changes.
             readonly property var cardToplevelsSource: {
@@ -4045,8 +4210,8 @@ Item {
                 if (root.sameToplevels(overviewWindow.cardToplevels, overviewWindow.cardToplevelsSource))
                     return;
                 overviewWindow.cardToplevels = overviewWindow.cardToplevelsSource;
-                // The Repeater has rebuilt every card by now. Thumbnails look
-                // the new ones up once, not once for each card added or removed.
+                // The Repeater has its new cards by now. Thumbnails look
+                // them up once, not once for each card added or removed.
                 overviewWindow.cardsRevision++;
             }
 
@@ -4332,7 +4497,11 @@ Item {
 
                             Repeater {
                                 id: cardRepeater
-                                model: overviewWindow.cardToplevels
+                                // Keeps the cards, and their captures, of the
+                                // windows that stay.
+                                model: ScriptModel {
+                                    values: overviewWindow.cardToplevels
+                                }
                                 onItemAdded: function (index, item) {
                                     overviewWindow.cards[WindowModel.keyFor(item.modelData)] = item; // qmllint disable missing-property
                                 }

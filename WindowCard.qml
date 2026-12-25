@@ -535,7 +535,7 @@ Ui.BorderSurface {
                     spacing: 0
                     opacity: 0.45
                     // Translucent windows would show it through their capture.
-                    visible: !capture.hasContent
+                    visible: !capture.hasPicture
 
                     CardText {
                         Layout.fillWidth: true
@@ -580,6 +580,10 @@ Ui.BorderSurface {
                     // over; non-landing cards freeze during close to cut GPU churn.
                     WindowCapture {
                         id: capture
+                        keeper: card.controller
+                        stillKey: WindowModel.keyFor(card.modelData)
+                        stillAllowed: !card.offScreen
+                        stillSize: Qt.size(Math.round(previewFrame.width), Math.round(previewFrame.height))
                         anchors.fill: parent
                         source: card.controller.captureSourceFor(card.modelData)
                         live: card.controller.livePreviews && card.controller.surfaceMounted && card.inLayout && !card.closingDead
