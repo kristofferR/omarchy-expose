@@ -29,6 +29,8 @@ Ui.BorderSurface {
     // Optional cached window-space origin of cardLayer, avoiding per-frame
     // mapToItem calls during Glide animations.
     property var cardLayerOrigin: null
+    // The hovered window, only when the grid predicts a visible move.
+    property var reorderDropTarget: null
     // The window's capture, which workspace thumbnails draw from too.
     readonly property alias captureItem: captureLayer
     // Position in the filtered list; -1 hides the card.
@@ -138,6 +140,7 @@ Ui.BorderSurface {
     }
 
     function endDrag(drop) {
+        var target = card.reorderDropTarget;
         card.dragging = false;
         // Escape ends a drag while the button is still down; moving on must
         // not start another.
@@ -146,7 +149,6 @@ Ui.BorderSurface {
             card.controller.draggedToplevel = null;
         card.dragX = 0;
         card.dragY = 0;
-        var target = card.controller.reorderTarget;
         card.controller.reorderTarget = null;
         if (drop && target)
             card.controller.reorderWindow(card.modelData, target);
@@ -159,7 +161,9 @@ Ui.BorderSurface {
         var inGrid = card.parent.mapFromItem(null, scenePoint.x, scenePoint.y);
         var index = card.controller.reorderWindows ? GridLayout.indexAt(card.windowLayout, inGrid.x, inGrid.y) : -1;
         var top = index >= 0 ? card.screenToplevels[index] : null;
-        card.controller.reorderTarget = top && top !== card.modelData ? top : null;
+        var target = top === card.modelData ? null : top;
+        if (card.controller.reorderTarget !== target)
+            card.controller.reorderTarget = target;
     }
 
     // Glide: while the overview opens or closes, the preview is drawn over the
@@ -205,7 +209,7 @@ Ui.BorderSurface {
     readonly property real frameX: Style.spacing.sm + previewFrame.x
     readonly property real frameY: Style.spacing.sm + previewFrame.y
     readonly property var glideFinal: {
-        if (!card.glideActive || !card.parent)
+        if (!card.glideActive || !card.parent || !(previewFrame.width > 0) || !(previewFrame.height > 0))
             return null;
         var origin = card.cardLayerOrigin !== null
             ? card.cardLayerOrigin
@@ -213,8 +217,8 @@ Ui.BorderSurface {
         return {
             x: origin.x + card.x + card.frameX,
             y: origin.y + card.y + card.frameY,
-            width: Math.max(1, previewFrame.width),
-            height: Math.max(1, previewFrame.height)
+            width: previewFrame.width,
+            height: previewFrame.height
         };
     }
     readonly property var glideRect: card.glideFinal

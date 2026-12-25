@@ -2030,7 +2030,8 @@ Item {
                 continue;
             var live = root.liveAspectRatioFor(top);
             var key = WindowModel.keyFor(top);
-            if (Math.abs(live - (root.sessionAspectRatios[key] || 0)) > 0.01) {
+            var previous = root.sessionAspectRatios[key] || 0;
+            if (!(previous > 0) || Math.abs(live - previous) / Math.max(live, previous) > 0.005) {
                 ratios = ratios || Object.assign({}, root.sessionAspectRatios);
                 ratios[key] = live;
             }
@@ -4327,11 +4328,12 @@ Item {
                         readonly property rect previewBounds: Qt.rect(-overviewColumn.x - overviewArea.x,
                             overviewColumn.notchInset - overviewColumn.y - overviewArea.y,
                             overviewWindow.layoutWidth, overviewWindow.layoutHeight - overviewColumn.notchInset)
-                        readonly property var windowLayout: {
+                        readonly property var windowRatios: {
                             var revision = root.modelRevision;
-                            var ratios = overviewWindow.screenToplevels.map(function (top) { return root.aspectRatioFor(top); });
-                            return GridLayout.computeLayout(ratios, width, height, overviewArea.gap, Style.spacing.sm, root.windowFooterHeight);
+                            return overviewWindow.screenToplevels.map(function (top) { return root.aspectRatioFor(top); });
                         }
+                        readonly property var windowLayout: GridLayout.computeLayout(
+                            overviewArea.windowRatios, width, height, overviewArea.gap, Style.spacing.sm, root.windowFooterHeight)
 
                         // Reactive window-space origin of cardLayer in Glide
                         // (where keyCatcher and cardLayer have identity
@@ -4372,29 +4374,40 @@ Item {
                                     windowLayout: overviewArea.windowLayout
                                     previewBounds: overviewArea.previewBounds
                                     cardLayerOrigin: overviewArea.cardLayerOrigin
+                                    reorderDropTarget: dragHeld && reorderMarker.placement ? root.reorderTarget : null
                                 }
                                 }
 
-                            // Where a dragged card lands: beside the card whose place
-                            // it takes, on the side that card moves away from.
+                            // The marker and drop share one prediction. Pointer motion
+                            // within the same target leaves the binding untouched.
                             Rectangle {
                                 id: reorderMarker
-                                readonly property int targetIndex: overviewWindow.screenToplevels.indexOf(root.reorderTarget)
-                                readonly property int draggedIndex: overviewWindow.screenToplevels.indexOf(root.draggedToplevel)
-                                readonly property var targetRect: reorderMarker.targetIndex >= 0 && reorderMarker.draggedIndex >= 0
-                                    ? overviewArea.windowLayout[reorderMarker.targetIndex] || null
+                                readonly property var placement: root.draggedToplevel && root.reorderTarget
+                                    ? GridLayout.reorderMarker(overviewArea.windowRatios, overviewArea.windowLayout,
+                                        overviewWindow.screenToplevels.indexOf(root.draggedToplevel),
+                                        overviewWindow.screenToplevels.indexOf(root.reorderTarget),
+                                        overviewArea.width, overviewArea.height, overviewArea.gap,
+                                        Style.spacing.sm, root.windowFooterHeight)
                                     : null
-                                readonly property bool after: reorderMarker.draggedIndex < reorderMarker.targetIndex
-                                visible: reorderMarker.targetRect !== null
+                                readonly property bool horizontal: placement !== null
+                                    && (placement.side === "top" || placement.side === "bottom")
+                                readonly property real thickness: Style.space(4)
+                                visible: placement !== null
                                 z: 15
-                                width: Style.space(4)
-                                radius: width / 2
+                                radius: thickness / 2
                                 color: Commons.Color.accent
-                                x: !reorderMarker.targetRect ? 0 : (reorderMarker.after
-                                    ? reorderMarker.targetRect.x + reorderMarker.targetRect.width + overviewArea.gap / 2
-                                    : reorderMarker.targetRect.x - overviewArea.gap / 2) - width / 2
-                                y: reorderMarker.targetRect ? reorderMarker.targetRect.y + Style.spacing.sm : 0
-                                height: reorderMarker.targetRect ? Math.max(0, reorderMarker.targetRect.height - Style.spacing.sm * 2) : 0
+                                x: !placement ? 0 : (horizontal
+                                    ? placement.rect.x + Style.spacing.sm
+                                    : (placement.side === "right"
+                                        ? placement.rect.x + placement.rect.width + overviewArea.gap / 2
+                                        : placement.rect.x - overviewArea.gap / 2) - thickness / 2)
+                                y: !placement ? 0 : (horizontal
+                                    ? (placement.side === "bottom"
+                                        ? placement.rect.y + placement.rect.height + overviewArea.gap / 2
+                                        : placement.rect.y - overviewArea.gap / 2) - thickness / 2
+                                    : placement.rect.y + Style.spacing.sm)
+                                width: !placement ? 0 : (horizontal ? Math.max(0, placement.rect.width - Style.spacing.sm * 2) : thickness)
+                                height: !placement ? 0 : (horizontal ? thickness : Math.max(0, placement.rect.height - Style.spacing.sm * 2))
                             }
                         }
 

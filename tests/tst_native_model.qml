@@ -159,13 +159,17 @@ TestCase {
         toplevel.destroy();
     }
 
-    function test_readsAndClampsNativeAspectRatio() {
+    function test_readsExactNativeAspectRatio() {
         var toplevel = createToplevel();
         compare(WindowModel.aspectRatioFor(toplevel), 1.6);
+        toplevel.lastIpcObject = ({size: [1718, 130]});
+        fuzzyCompare(WindowModel.aspectRatioFor(toplevel), 1718 / 130, 1e-6);
+        toplevel.lastIpcObject = ({size: [297, 1102]});
+        fuzzyCompare(WindowModel.aspectRatioFor(toplevel), 297 / 1102, 1e-6);
         toplevel.lastIpcObject = ({size: [10000, 100]});
-        compare(WindowModel.aspectRatioFor(toplevel), 4);
+        compare(WindowModel.aspectRatioFor(toplevel), 100);
         toplevel.lastIpcObject = ({size: [100, 10000]});
-        compare(WindowModel.aspectRatioFor(toplevel), 0.45);
+        compare(WindowModel.aspectRatioFor(toplevel), 0.01);
         toplevel.lastIpcObject = ({size: [0, 0]});
         compare(WindowModel.aspectRatioFor(toplevel), 1.6);
         toplevel.lastIpcObject = ({size: [NaN, 100]});
