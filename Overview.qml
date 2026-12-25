@@ -214,19 +214,29 @@ Item {
         return Gestures.cell(slot, root.gestureActions[slot] || "off", root.gestureStates[slot] || "");
     }
     // The swipe between workspaces that a swipe left and right sets up, at a
-    // percentage of Hyprland's speed, and whether Omarchy's own three-finger
-    // swipe rests while Exposé is open.
+    // percentage of Hyprland's speed, whether Omarchy's own three-finger swipe
+    // rests while Exposé is open, and whether horizontal swipes page workspaces
+    // inside the overview while showing the current workspace.
     readonly property int workspaceSwipeSpeed: SettingsSchema.read(root.pluginEntry, "workspaceSwipeSpeed")
     readonly property bool pauseWorkspaceSwipes: SettingsSchema.read(root.pluginEntry, "pauseWorkspaceSwipes")
+    readonly property bool swipeWorkspacesInOverview: SettingsSchema.read(root.pluginEntry, "swipeWorkspacesInOverview")
+    onSwipeWorkspacesInOverviewChanged: {
+        if (!root.swipeWorkspacesInOverview)
+            root.cancelWorkspaceSwipe();
+    }
     readonly property bool workspaceSwipeChosen: root.gestureActions["3-side"] === "workspaces" || root.gestureActions["4-side"] === "workspaces"
     // The helper's arguments, as text so that only a change to what it sets
     // up runs it again; an action itself is read when its gesture fires.
     // Nothing is registered while the settings are unreadable.
-    readonly property var gestureHelperArguments: ["speed:" + root.workspaceSwipeSpeed, "pause:" + (pluginSettings.ready && root.pauseWorkspaceSwipes ? 1 : 0)]
-        .concat(Gestures.slots.map(function (slot) {
+    readonly property var gestureHelperArguments: [
+        "speed:" + root.workspaceSwipeSpeed,
+        "pause:" + (pluginSettings.ready && root.pauseWorkspaceSwipes ? 1 : 0),
+        "paging:" + (pluginSettings.ready && root.swipeWorkspacesInOverview ? 1 : 0)
+    ].concat(Gestures.slots.map(function (slot) {
             var action = pluginSettings.ready ? root.gestureActions[slot] : "off";
             return Gestures.helperArgumentFor(slot, action, root.gestureHelperMode(slot), root.omarchyGestures,
-                pluginSettings.ready && root.pauseWorkspaceSwipes);
+                pluginSettings.ready && root.pauseWorkspaceSwipes,
+                pluginSettings.ready && root.swipeWorkspacesInOverview);
         }))
     readonly property string gestureRegistration: pluginSettings.ready ? "ready:" + root.gestureHelperArguments.join(",") : ""
 
@@ -265,7 +275,8 @@ Item {
         }
         onExited: {
             // A run can define the open hook in Hyprland's Lua for the first
-            // time, as after a config reload, so look for it again.
+            // time, as after a config reload, so sync state and re-probe.
+            root.notifyWorkspaceGesture(root.surfaceMounted, root.canSwipeWorkspaces);
             root.probeWorkspaceGesture();
             if (!queued)
                 return;
@@ -301,6 +312,7 @@ Item {
         var action = root.gestureActions[slot];
         if (!Gestures.isSlot(slot) || action === "off")
             return;
+        root.cancelWorkspaceSwipe();
         root.releaseGestureTrack();
         if (root.gestureFollowsFingers && Gestures.followsFingers(action) && !Style.reduceMotion) {
             // An overview still animating away reopens on its own curve.
@@ -330,7 +342,18 @@ Item {
 
     function beginGestureTrack(slot, opening) {
         root.animationReplay = null;
-        root.gestureTrack = { slot: slot, opening: opening, distance: 0, reversingAt: -1, progress: opening ? 0 : 1, velocity: 0, samples: 0, time: -1, timedProgress: 0 };
+        var tracker = Gestures.newVelocityTracker(opening ? 0 : 1);
+        root.gestureTrack = {
+            slot: slot,
+            opening: opening,
+            distance: 0,
+            reversingAt: -1,
+            progress: tracker.progress,
+            velocity: tracker.velocity,
+            samples: tracker.samples,
+            time: tracker.time,
+            timedProgress: tracker.timedProgress
+        };
         gestureTrackTimeout.restart();
     }
 
@@ -341,19 +364,7 @@ Item {
         gestureTrackTimeout.restart();
         var rawDistance = Number(distance);
         var progress = Gestures.progressFor(rawDistance, track.opening);
-        var elapsed = time - track.time;
-        if (track.time < 0 || elapsed < 0) {
-            // Nothing to measure from yet, or Hyprland's clock started over.
-            track.velocity = 0;
-            track.samples = 0;
-        } else if (elapsed > 0) {
-            var velocity = (progress - track.timedProgress) * 1000 / elapsed;
-            // The first sample, and the first after a rest, stands alone;
-            // later ones smooth out the jitter.
-            track.velocity = track.samples > 0 && elapsed <= Gestures.restTime
-                ? 0.6 * velocity + 0.4 * track.velocity : velocity;
-            track.samples++;
-        }
+        Gestures.recordVelocity(track, progress, time);
         var previousDistance = track.distance;
         if (isFinite(rawDistance)) {
             track.distance = rawDistance;
@@ -362,7 +373,6 @@ Item {
             else if (rawDistance > previousDistance)
                 track.reversingAt = -1;
         }
-        track.progress = progress;
         if (gestureCatchUp.running && isFinite(rawDistance)) {
             if (rawDistance < previousDistance) {
                 root.gestureLag = Math.min(root.gestureLag, progress);
@@ -376,11 +386,6 @@ Item {
             } else if (rawDistance > previousDistance) {
                 gestureCatchUp.pauseRemaining = 0;
             }
-        }
-        // Movements with one timestamp count toward the next one's speed.
-        if (elapsed !== 0) {
-            track.time = time;
-            track.timedProgress = progress;
         }
         root.applyGestureTrack();
     }
@@ -453,7 +458,7 @@ Item {
         if (!track || track.slot !== slot)
             return;
         // Fingers that rested before lifting were not flicking.
-        var velocity = time - track.time <= Gestures.restTime ? track.velocity : 0;
+        var velocity = Gestures.liftVelocity(track, time);
         // Dismissed with the track still set, so the exit knows the fingers
         // held the overview (see startDismiss).
         if (!Gestures.endsOpen(track.progress, velocity, track.opening, cancelled)) {
@@ -475,6 +480,310 @@ Item {
         root.stopGestureCatchUp();
         if (root.opened && root.surfaceMounted && !root.glideGateActive)
             root.animateMotionTo(1);
+    }
+
+    // Interactive horizontal workspace paging inside the overview (Current scope
+    // only). Kept independent of motionProgress and gestureTrack so opening/
+    // closing transitions and workspace paging never share state.
+    property var workspaceSwipe: null
+    property real workspaceSwipeProgress: 0
+    property int workspaceSwipeRevision: 0
+    // Stays true through atomic handoff until the next event-loop turn so card
+    // geometry Behaviors do not animate incoming or pinned cards into place.
+    property bool workspaceSwipeGeometryLocked: false
+    property string workspaceSwipeGridScreen: ""
+    readonly property bool canSwipeWorkspaces: root.swipeWorkspacesInOverview
+        && root.opened && root.surfaceMounted && root.motionSettled
+        && root.workspaceScope === "current"
+        && !root.settingsOpen
+        && !root.previewToplevel && !root.previewExitToplevel
+        && !root.draggedToplevel
+        && !root.gestureTrack
+        && !overviewMotionAnimation.running
+        && !root.glideGateActive
+    readonly property string workspaceGestureNotifyState: (root.surfaceMounted ? "1" : "0") + ":" + (root.canSwipeWorkspaces ? "1" : "0")
+    onWorkspaceGestureNotifyStateChanged: root.notifyWorkspaceGesture(root.surfaceMounted, root.canSwipeWorkspaces)
+
+    function workspaceSwipeTarget() {
+        if (root.multiMonitorMode === "all-monitors") {
+            var screen = "";
+            if (root.pointerSurface && root.pointerSurface.hasGrid)
+                screen = String(root.pointerSurface.screenName || "");
+            if (!screen) {
+                var surfaces = surfaceInstances.instances;
+                for (var index = 0; index < surfaces.length; index++) {
+                    if (surfaces[index] && surfaces[index].hasGrid && surfaces[index].pointerInside) {
+                        screen = String(surfaces[index].screenName || "");
+                        break;
+                    }
+                }
+            }
+            if (!screen)
+                screen = root.effectiveOverviewScreenName || root.keyboardScreenName;
+            return { gridScreen: screen, monitorScreen: screen };
+        }
+        var grid = root.effectiveOverviewScreenName || root.keyboardScreenName;
+        if (root.multiMonitorMode === "per-monitor")
+            return { gridScreen: grid, monitorScreen: grid };
+        var focused = Hyprland.focusedWorkspace;
+        var monitor = (focused && focused.monitor && focused.monitor.name)
+            ? String(focused.monitor.name)
+            : (root.focusedMonitorName || grid);
+        return { gridScreen: grid, monitorScreen: monitor };
+    }
+
+    function activeWorkspaceForSwipe(monitorScreen) {
+        if (root.multiMonitorMode === "mirrored")
+            return Hyprland.focusedWorkspace || null;
+        return root.workspaceForScreen(monitorScreen);
+    }
+
+    function beginWorkspaceSwipe(slot, invert) {
+        if (!root.canSwipeWorkspaces || !Gestures.isSideSlot(slot))
+            return;
+        if (root.workspaceSwipe) {
+            var prior = root.workspaceSwipe;
+            if (prior.phase !== "settling" || !prior.compositorDone)
+                return;
+            if (prior.targetWorkspace) {
+                var live = root.activeWorkspaceForSwipe(prior.monitorScreen);
+                if (!live || Number(live.id) !== Number(prior.targetWorkspace.id)) {
+                    root.cancelWorkspaceSwipe();
+                    return;
+                }
+            }
+            root.completeWorkspaceSwipe();
+        }
+        var target = root.workspaceSwipeTarget();
+        if (!target.gridScreen || !target.monitorScreen)
+            return;
+        var current = root.activeWorkspaceForSwipe(target.monitorScreen);
+        var workspaces = root.stripWorkspacesForScreen(target.monitorScreen);
+        if (!current || !workspaces.length)
+            return;
+        var originId = Number(current.id);
+        var found = workspaces.some(function (workspace) { return workspace && Number(workspace.id) === originId; });
+        if (!found)
+            return;
+        workspaceSwipeAnimation.stop();
+        workspaceSwipeConfirmTimeout.stop();
+        root.animationReplay = null;
+        root.restPointer();
+        root.workspaceSwipeGridScreen = target.gridScreen;
+        root.workspaceSwipeGeometryLocked = true;
+        root.workspaceSwipeProgress = 0;
+        root.workspaceSwipe = {
+            slot: slot,
+            invert: invert === true,
+            interactive: root.gestureFollowsFingers && !Style.reduceMotion,
+            gridScreen: target.gridScreen,
+            monitorScreen: target.monitorScreen,
+            originWorkspace: current,
+            originWorkspaceId: originId,
+            leftNeighbor: Gestures.workspaceSwipeNeighbor(workspaces, originId, -1, invert === true),
+            rightNeighbor: Gestures.workspaceSwipeNeighbor(workspaces, originId, 1, invert === true),
+            distance: 0,
+            tracker: Gestures.newVelocityTracker(0),
+            phase: "tracking",
+            targetDir: 0,
+            targetWorkspace: null,
+            animationDone: false,
+            compositorDone: false
+        };
+        root.workspaceSwipeRevision++;
+        workspaceSwipeTimeout.restart();
+    }
+
+    function updateWorkspaceSwipe(slot, distance, time) {
+        var swipe = root.workspaceSwipe;
+        if (!swipe || swipe.phase !== "tracking" || swipe.slot !== slot)
+            return;
+        workspaceSwipeTimeout.restart();
+        swipe.distance = Number(distance) || 0;
+        var raw = Gestures.workspaceRawProgressFor(swipe.distance);
+        Gestures.recordVelocity(swipe.tracker, raw, time);
+        if (!swipe.interactive)
+            return;
+        root.workspaceSwipeProgress = Gestures.workspaceProgressFor(
+            swipe.distance, Boolean(swipe.leftNeighbor), Boolean(swipe.rightNeighbor));
+    }
+
+    function endWorkspaceSwipe(slot, cancelled, time) {
+        var swipe = root.workspaceSwipe;
+        if (!swipe || swipe.phase !== "tracking" || swipe.slot !== slot)
+            return;
+        workspaceSwipeTimeout.stop();
+        var canLeft = Boolean(swipe.leftNeighbor);
+        var canRight = Boolean(swipe.rightNeighbor);
+        var targetDir = swipe.interactive
+            ? Gestures.workspaceSwipeCommit(root.workspaceSwipeProgress, Gestures.liftVelocity(swipe.tracker, time),
+                cancelled === true, canLeft, canRight)
+            : Gestures.workspaceSwipeNonInteractiveCommit(swipe.distance, cancelled === true, canLeft, canRight);
+        var targetWorkspace = targetDir < 0 ? swipe.leftNeighbor : (targetDir > 0 ? swipe.rightNeighbor : null);
+        // Revalidate that the target still belongs to this monitor (including
+        // placeholders) and has not been claimed by another monitor while
+        // fingers were down.
+        if (targetWorkspace) {
+            var targetId = Number(targetWorkspace.id);
+            var claimedElsewhere = root.allWorkspaces.some(function (workspace) {
+                return workspace && Number(workspace.id) === targetId
+                    && (!workspace.monitor || String(workspace.monitor.name || "") !== swipe.monitorScreen);
+            });
+            var available = claimedElsewhere ? [] : root.stripWorkspacesForScreen(swipe.monitorScreen);
+            var stillPresent = available.some(function (workspace) {
+                return workspace && Number(workspace.id) === targetId;
+            });
+            if (!stillPresent) {
+                targetDir = 0;
+                targetWorkspace = null;
+            }
+        }
+        swipe.phase = "settling";
+        swipe.targetDir = targetDir;
+        swipe.targetWorkspace = targetWorkspace;
+        swipe.animationDone = false;
+        swipe.compositorDone = targetDir === 0;
+        root.workspaceSwipeRevision++;
+
+        if (swipe.targetWorkspace) {
+            root.dispatchWorkspaceSwipeSwitch(Number(swipe.targetWorkspace.id), swipe.monitorScreen);
+            workspaceSwipeConfirmTimeout.restart();
+        }
+        var destination = targetDir;
+        var remaining = Math.abs(destination - root.workspaceSwipeProgress);
+        if (remaining < 0.001 || Style.reduceMotion) {
+            root.workspaceSwipeProgress = destination;
+            root.onWorkspaceSwipeAnimationFinished();
+            return;
+        }
+        workspaceSwipeAnimation.from = root.workspaceSwipeProgress;
+        workspaceSwipeAnimation.to = destination;
+        workspaceSwipeAnimation.duration = Math.max(1, Math.round(220 * Math.max(0.25, remaining)));
+        workspaceSwipeAnimation.start();
+    }
+
+    function onWorkspaceSwipeAnimationFinished() {
+        var swipe = root.workspaceSwipe;
+        if (!swipe || swipe.phase !== "settling")
+            return;
+        swipe.animationDone = true;
+        if (swipe.compositorDone) {
+            if (swipe.targetWorkspace) {
+                var live = root.activeWorkspaceForSwipe(swipe.monitorScreen);
+                if (!live || Number(live.id) !== Number(swipe.targetWorkspace.id)) {
+                    root.cancelWorkspaceSwipe();
+                    return;
+                }
+            }
+            root.completeWorkspaceSwipe();
+            return;
+        }
+        // Nudge Hyprland models in case a newly created placeholder workspace
+        // has not synced yet; workspaceSwipeConfirmTimeout bounds the wait.
+        Hyprland.refreshMonitors();
+        Hyprland.refreshWorkspaces();
+    }
+
+    function reconcileWorkspaceSwipe() {
+        var swipe = root.workspaceSwipe;
+        if (!swipe)
+            return;
+        if (!root.monitorForScreen(swipe.monitorScreen)) {
+            root.cancelWorkspaceSwipe();
+            return;
+        }
+        var live = root.activeWorkspaceForSwipe(swipe.monitorScreen);
+        var liveId = live ? Number(live.id) : 0;
+        if (swipe.phase === "tracking" || swipe.targetDir === 0) {
+            if (liveId !== swipe.originWorkspaceId)
+                root.cancelWorkspaceSwipe();
+            return;
+        }
+        var targetId = swipe.targetWorkspace ? Number(swipe.targetWorkspace.id) : 0;
+        if (liveId === targetId) {
+            swipe.compositorDone = true;
+            if (swipe.animationDone)
+                root.completeWorkspaceSwipe();
+            return;
+        }
+        if (swipe.compositorDone || liveId !== swipe.originWorkspaceId)
+            root.cancelWorkspaceSwipe();
+    }
+
+    function completeWorkspaceSwipe() {
+        var swipe = root.workspaceSwipe;
+        if (!swipe)
+            return;
+        var committed = swipe.targetDir !== 0 && swipe.targetWorkspace !== null;
+        var gridScreen = swipe.gridScreen;
+        workspaceSwipeAnimation.stop();
+        workspaceSwipeTimeout.stop();
+        workspaceSwipeConfirmTimeout.stop();
+        root.workspaceSwipe = null;
+        root.workspaceSwipeProgress = 0;
+        root.workspaceSwipeRevision++;
+        root.restPointer();
+        root.modelRevision++;
+        if (committed) {
+            var gridWindows = root.toplevelsForScreen(gridScreen);
+            if (Hyprland.activeToplevel && gridWindows.indexOf(Hyprland.activeToplevel) !== -1)
+                root.selectedToplevel = Hyprland.activeToplevel;
+            else if (gridWindows.length > 0)
+                root.selectedToplevel = gridWindows[0];
+            else
+                root.selectedToplevel = root.filteredToplevels[0] || null;
+            Qt.callLater(root.focusKeyboardSurface);
+        }
+        root.unlockWorkspaceSwipeGeometry();
+    }
+
+    function cancelWorkspaceSwipe() {
+        if (!root.workspaceSwipe && !workspaceSwipeAnimation.running && root.workspaceSwipeProgress === 0)
+            return;
+        workspaceSwipeAnimation.stop();
+        workspaceSwipeTimeout.stop();
+        workspaceSwipeConfirmTimeout.stop();
+        root.workspaceSwipe = null;
+        root.workspaceSwipeProgress = 0;
+        root.workspaceSwipeRevision++;
+        root.unlockWorkspaceSwipeGeometry();
+    }
+
+    function unlockWorkspaceSwipeGeometry() {
+        Qt.callLater(function () {
+            if (!root.workspaceSwipe) {
+                root.workspaceSwipeGeometryLocked = false;
+                root.workspaceSwipeGridScreen = "";
+            }
+        });
+    }
+
+    NumberAnimation {
+        id: workspaceSwipeAnimation
+        target: root
+        property: "workspaceSwipeProgress"
+        easing.type: Easing.OutCubic
+        onFinished: root.onWorkspaceSwipeAnimationFinished()
+    }
+
+    Timer {
+        id: workspaceSwipeTimeout
+        interval: 30000
+        onTriggered: {
+            if (root.workspaceSwipe && root.workspaceSwipe.phase === "tracking")
+                root.endWorkspaceSwipe(root.workspaceSwipe.slot, true);
+        }
+    }
+
+    Timer {
+        id: workspaceSwipeConfirmTimeout
+        interval: 450
+        onTriggered: {
+            if (!root.workspaceSwipe)
+                return;
+            root.refreshHyprlandState();
+            root.cancelWorkspaceSwipe();
+        }
     }
 
     // Finishes a gesture whose end Hyprland never sent, so the overview is not
@@ -670,9 +979,10 @@ Item {
         return false;
     }
     property string workspaceGestureMode: "none"
-    function notifyWorkspaceGesture(open) {
+    function notifyWorkspaceGesture(open, paging) {
         if (Quickshell.env("HYPRLAND_INSTANCE_SIGNATURE"))
-            Hyprland.dispatch("(function() if rawget(_G, '__omarchy_expose_set_open') then __omarchy_expose_set_open(" + (open ? "true" : "false") + ") end end)");
+            Hyprland.dispatch("(function() if rawget(_G, '__omarchy_expose_set_open') then __omarchy_expose_set_open("
+                + (open ? "true" : "false") + ", " + (paging ? "true" : "false") + ") end end)");
     }
     function probeWorkspaceGesture() {
         if (!Quickshell.env("HYPRLAND_INSTANCE_SIGNATURE"))
@@ -689,7 +999,6 @@ Item {
             root.glideFading = false;
             root.clearStills();
         }
-        root.notifyWorkspaceGesture(root.surfaceMounted);
     }
     readonly property bool surfacesConfigured: {
         if (!root.surfaceMounted)
@@ -919,6 +1228,7 @@ Item {
 
     onSpecialWorkspacesChanged: root.handleToplevelCollectionChanged()
     onMultiMonitorModeChanged: {
+        root.cancelWorkspaceSwipe();
         root.restPointer();
         root.clearPreview();
         root.modelRevision++;
@@ -943,6 +1253,7 @@ Item {
         root.originToplevel = Hyprland.activeToplevel || WindowModel.mostRecent(root.allToplevels);
         root.clearSpecialRehide();
         // Anything else opening the overview takes it from a gesture closing it.
+        root.cancelWorkspaceSwipe();
         if (root.gestureTrack && !root.gestureTrack.opening)
             root.releaseGestureTrack();
         // Reopening before the overlay is gone cancels the activation.
@@ -1022,13 +1333,14 @@ Item {
     }
     Component.onCompleted: {
         root.installLayerRule();
-        root.notifyWorkspaceGesture(false);
+        root.notifyWorkspaceGesture(false, false);
         root.probeWorkspaceGesture();
     }
-    Component.onDestruction: root.notifyWorkspaceGesture(false)
+    Component.onDestruction: root.notifyWorkspaceGesture(false, false)
 
     function startDismiss(notifyShell, replay) {
         root.stopGlideGate();
+        root.cancelWorkspaceSwipe();
         // However it closes, an overview the fingers held part way has never
         // settled; see beginExitMotion.
         var followed = !!root.gestureTrack;
@@ -1274,6 +1586,7 @@ Item {
     }
 
     function switchOverviewMode(mode, appIds) {
+        root.cancelWorkspaceSwipe();
         root.releaseGestureTrack();
         root.animationReplay = null;
         root.appKeys = root.appKeysFor(mode, appIds);
@@ -1732,6 +2045,7 @@ Item {
 
     // Opens on the first page, or on the page given.
     function openSettings(categoryIndex) {
+        root.cancelWorkspaceSwipe();
         root.releaseGestureTrack();
         // A closing overview opens again too, rather than leaving Settings
         // open on nothing.
@@ -2007,6 +2321,7 @@ Item {
     }
 
     function setFilter(value) {
+        root.cancelWorkspaceSwipe();
         root.animationReplay = null;
         root.filterText = value;
         root.restPointer();
@@ -2021,6 +2336,7 @@ Item {
             return;
         if (next === root.workspaceScope)
             return;
+        root.cancelWorkspaceSwipe();
         root.animationReplay = null;
         root.workspaceScope = next;
         root.restPointer();
@@ -2042,6 +2358,8 @@ Item {
     function handleDisplayStateChanged() {
         if (!root.opened && !root.openingPending)
             return;
+        if (root.workspaceSwipe)
+            root.reconcileWorkspaceSwipe();
         if (!root.overviewScreenPinned && (!root.surfaceMounted || root.openingPending))
             root.overviewScreenName = root.focusedMonitorName || root.keyboardScreenName;
         root.restPointer();
@@ -2128,7 +2446,7 @@ Item {
     }
 
     function activate(top) {
-        if (!top)
+        if (!top || root.workspaceSwipe)
             return;
         root.pendingWorkspace = null;
         root.pendingActivation = top;
@@ -2298,6 +2616,23 @@ Item {
         onFileChanged: Qt.callLater(workspaceBlocksFile.reload)
     }
 
+    // Lua command that focuses a monitor (when needed) and switches it to a
+    // numbered workspace. Shared by workspace-strip dismissal and in-overview
+    // workspace swiping.
+    function focusWorkspaceLua(workspaceId, screenName) {
+        var monitor = root.luaMonitorName(screenName);
+        var show = "hl.dispatch(hl.dsp.focus({ workspace = '" + Number(workspaceId) + "' }))";
+        // A workspace that does not exist yet opens on the focused display.
+        if (monitor)
+            show = "local m = hl.get_monitor('" + monitor + "'); if m and not m.focused then "
+                + "hl.dispatch(hl.dsp.focus({ monitor = '" + monitor + "' })) end; " + show;
+        return "(function() " + show + " end)";
+    }
+
+    function dispatchWorkspaceSwipeSwitch(workspaceId, screenName) {
+        Hyprland.dispatch(root.focusWorkspaceLua(workspaceId, screenName));
+    }
+
     // Runs once a surface has lost the keyboard, or once the surfaces are gone
     // if none held it. When an exclusive-keyboard layer lets go, Hyprland
     // returns focus to the previous window, overriding any earlier request.
@@ -2306,13 +2641,7 @@ Item {
         root.pendingWorkspace = null;
         if (workspace) {
             root.pendingActivation = null;
-            var monitor = root.luaMonitorName(workspace.screen);
-            var show = "hl.dispatch(hl.dsp.focus({ workspace = '" + workspace.id + "' }))";
-            // A workspace that does not exist yet opens on the focused display.
-            if (monitor)
-                show = "local m = hl.get_monitor('" + monitor + "'); if m and not m.focused then "
-                    + "hl.dispatch(hl.dsp.focus({ monitor = '" + monitor + "' })) end; " + show;
-            Hyprland.dispatch("(function() " + show + " end)");
+            Hyprland.dispatch(root.focusWorkspaceLua(workspace.id, workspace.screen));
             return;
         }
         var top = root.pendingActivation;
@@ -2606,6 +2935,8 @@ Item {
     }
 
     function requestClose(top) {
+        if (root.workspaceSwipe)
+            return;
         var wayland = WindowModel.waylandFor(top);
         if (!wayland || typeof wayland.close !== "function")
             return;
@@ -2782,19 +3113,22 @@ Item {
         return result;
     }
 
-    function toplevelsForScreen(screenName) {
+    function toplevelsForScreen(screenName, workspaceOverride) {
         var key = String(screenName || "");
-        if (root.closingScreenToplevels)
+        if (!workspaceOverride && root.closingScreenToplevels)
             return root.closingScreenToplevels[key] || [];
         var needle = root.filterText.toLowerCase();
-        var currentWorkspace = (root.closingWorkspaces && root.closingWorkspaces[key]) || root.workspaceForScreen(key);
+        var currentWorkspace = workspaceOverride
+            || (root.closingWorkspaces && root.closingWorkspaces[key])
+            || root.workspaceForScreen(key);
         var candidates = root.toplevelsOnScreen(key);
         var result = [];
         for (var index = 0; index < candidates.length; index++) {
             var top = candidates[index];
             // Read as of the last update, and only what the filter needs.
             var ipc = root.sessionIpc[WindowModel.keyFor(top)];
-            if (root.workspaceScope === "current" && !WindowModel.isOnWorkspace(top, currentWorkspace, ipc))
+            if ((workspaceOverride || root.workspaceScope === "current")
+                    && !WindowModel.isOnWorkspace(top, currentWorkspace, ipc))
                 continue;
             if (root.overviewMode === "app-windows" && !WindowModel.matchesApp(top, root.appKeys, ipc))
                 continue;
@@ -2838,6 +3172,7 @@ Item {
 
     // Steps to the nearest card in a direction, across every mounted grid.
     function moveDirectional(dx, dy, slowMotion) {
+        root.cancelWorkspaceSwipe();
         root.animationReplay = null;
         var rects = [];
         var tops = [];
@@ -2866,6 +3201,7 @@ Item {
     }
 
     function togglePreview(slowMotion) {
+        root.cancelWorkspaceSwipe();
         root.animationReplay = null;
         root.previewNavigationSlowMotion = false;
         root.previewSlowMotion = slowMotion === true;
@@ -3036,6 +3372,8 @@ Item {
     Connections {
         target: Hyprland.monitors
         function onValuesChanged() {
+            if (root.workspaceSwipe && !root.monitorForScreen(root.workspaceSwipe.monitorScreen))
+                root.cancelWorkspaceSwipe();
             if (root.opened || root.openingPending)
                 movedWindowRefresh.restart();
         }
@@ -3334,7 +3672,7 @@ Item {
         onExited: {
             root.workspaceGestureMode = workspaceGestureProbe.detected;
             if (root.workspaceGestureMode === "hook")
-                root.notifyWorkspaceGesture(root.surfaceMounted);
+                root.notifyWorkspaceGesture(root.surfaceMounted, root.canSwipeWorkspaces);
             if (!queued)
                 return;
             queued = false;
@@ -3355,23 +3693,29 @@ Item {
             if (event && event.name === "configreloaded") {
                 compositorBorders.refresh();
                 root.installLayerRule();
-                root.notifyWorkspaceGesture(root.surfaceMounted);
+                root.notifyWorkspaceGesture(root.surfaceMounted, root.canSwipeWorkspaces);
                 root.probeWorkspaceGesture();
                 // A reload clears every gesture, and with it the end of one
                 // the fingers are still making.
                 if (root.gestureTrack)
                     root.endGestureTrack(root.gestureTrack.slot, false);
+                root.cancelWorkspaceSwipe();
                 root.syncGestures();
             }
             if (event && event.name === "openlayer"
                     && event.data === "expose-window-overview-surface" && root.surfaceMounted)
-                root.notifyWorkspaceGesture(true);
+                root.notifyWorkspaceGesture(true, root.canSwipeWorkspaces);
             if (event && (event.name === "activespecial" || event.name === "activewindowv2"))
                 root.handleSpecialRehideEvent(event);
             if (event && event.name === "custom" && event.data === "expose.window-overview:toggle")
                 root.toggle();
             if (event && event.name === "custom" && String(event.data).indexOf(Gestures.eventPrefix) === 0)
                 root.runGesture(String(event.data).slice(Gestures.eventPrefix.length));
+            if (event && event.name === "custom" && String(event.data).indexOf(Gestures.workspaceSwipePrefix) === 0) {
+                var swipeStart = Gestures.parseWorkspaceSwipe(String(event.data).slice(Gestures.workspaceSwipePrefix.length));
+                if (swipeStart)
+                    root.beginWorkspaceSwipe(swipeStart.slot, swipeStart.invert);
+            }
             if (event && event.name === "custom" && String(event.data).indexOf(Gestures.omarchyPrefix) === 0) {
                 var defined = String(event.data).slice(Gestures.omarchyPrefix.length);
                 if (defined !== root.omarchyGestures.join(","))
@@ -3382,13 +3726,21 @@ Item {
                 root.adoptLegacyWorkspaceGesture(String(event.data).slice(Gestures.legacyPrefix.length));
             if (event && event.name === "custom" && String(event.data).indexOf(Gestures.updatePrefix) === 0) {
                 var update = Gestures.parseUpdate(String(event.data).slice(Gestures.updatePrefix.length));
-                if (update)
-                    root.updateGestureTrack(update.slot, update.distance, update.time);
+                if (update) {
+                    if (Gestures.isSideSlot(update.slot))
+                        root.updateWorkspaceSwipe(update.slot, update.distance, update.time);
+                    else
+                        root.updateGestureTrack(update.slot, update.distance, update.time);
+                }
             }
             if (event && event.name === "custom" && String(event.data).indexOf(Gestures.endPrefix) === 0) {
                 var end = Gestures.parseEnd(String(event.data).slice(Gestures.endPrefix.length));
-                if (end)
-                    root.endGestureTrack(end.slot, end.cancelled, end.time);
+                if (end) {
+                    if (Gestures.isSideSlot(end.slot))
+                        root.endWorkspaceSwipe(end.slot, end.cancelled, end.time);
+                    else
+                        root.endGestureTrack(end.slot, end.cancelled, end.time);
+                }
             }
             if (event && event.name === "custom" && event.data === "expose.window-overview:activation-ready:" + root.floatingActivationSequence)
                 root.finishFloatingActivation();
@@ -3568,6 +3920,8 @@ Item {
         function activate(): string {
             if (!root.opened)
                 return "closed";
+            if (root.workspaceSwipe)
+                return "busy";
             if (!root.selection)
                 return "no selection";
             root.activate(root.selection);
@@ -3630,9 +3984,11 @@ Item {
             return JSON.stringify(result);
         }
         // The speed of the swipe between workspaces, as a percentage of
-        // Hyprland's, and whether Omarchy's own swipe rests while Exposé is open.
+        // Hyprland's, whether Omarchy's own swipe rests while Exposé is open,
+        // and whether horizontal swipes page workspaces inside the overview.
         function workspaceSwipeSpeed(value: real): string { return root.setSettingFromIpc("workspaceSwipeSpeed", value); }
         function pauseWorkspaceSwipes(mode: string): string { return root.setSettingFromIpc("pauseWorkspaceSwipes", mode); }
+        function swipeWorkspacesInOverview(mode: string): string { return root.setSettingFromIpc("swipeWorkspacesInOverview", mode); }
         function moveCursorToWindow(mode: string): string { return root.setSettingFromIpc("moveCursorToWindow", mode); }
         function gestureFollowsFingers(mode: string): string { return root.setSettingFromIpc("gestureFollowsFingers", mode); }
         function minimizeFloatingOnTiledActivation(mode: string): string { return root.setSettingFromIpc("minimizeFloatingOnTiledActivation", mode); }
@@ -4153,6 +4509,8 @@ Item {
                 // a click then is not meant for the overview.
                 enabled: overviewWindow.inputGrabActive && !root.glideGateActive
                 onClicked: {
+                    if (overviewWindow.swipeActiveHere)
+                        return;
                     // A click beside Quick Look closes the preview, on the display
                     // showing it; anywhere else it dismisses the overview.
                     var preview = root.previewToplevel || root.previewExitToplevel;
@@ -4236,12 +4594,50 @@ Item {
                     return [focused, keyCatcher];
                 return focused && focused !== keyCatcher ? [keyCatcher, focused] : [keyCatcher];
             }
+            // Horizontal workspace paging state for this display's grid.
+            readonly property bool swipeActiveHere: root.workspaceSwipe !== null
+                && root.workspaceSwipe.gridScreen === overviewWindow.screenName
+            readonly property int swipeSide: {
+                var swipeRevision = root.workspaceSwipeRevision;
+                if (!overviewWindow.swipeActiveHere)
+                    return 0;
+                var swipe = root.workspaceSwipe;
+                if (swipe.phase === "settling" && swipe.targetDir !== 0)
+                    return swipe.targetDir;
+                if (root.workspaceSwipeProgress < -0.0001 && swipe.leftNeighbor)
+                    return -1;
+                if (root.workspaceSwipeProgress > 0.0001 && swipe.rightNeighbor)
+                    return 1;
+                return 0;
+            }
+            readonly property var adjacentWorkspace: {
+                var swipeRevision = root.workspaceSwipeRevision;
+                if (!overviewWindow.swipeActiveHere || overviewWindow.swipeSide === 0)
+                    return null;
+                return overviewWindow.swipeSide < 0
+                    ? root.workspaceSwipe.leftNeighbor
+                    : root.workspaceSwipe.rightNeighbor;
+            }
+            readonly property var adjacentToplevels: {
+                var revision = root.modelRevision;
+                var swipeRevision = root.workspaceSwipeRevision;
+                return overviewWindow.adjacentWorkspace
+                    ? root.toplevelsForScreen(overviewWindow.screenName, overviewWindow.adjacentWorkspace)
+                    : [];
+            }
+            readonly property var adjacentSlots: WindowModel.byWindow(overviewWindow.adjacentToplevels, function (top, index) { return index; })
+
             // The grid's windows in order. Reassigned only when they change, as
             // every card looks itself up here: a refresh that moves nothing
-            // updates no card.
+            // updates no card. While this grid is paging workspaces, the
+            // current page stays pinned to originWorkspace until handoff.
             readonly property var screenToplevelsSource: {
                 var revision = root.modelRevision;
-                return overviewWindow.hasGrid ? root.toplevelsForScreen(String(modelData.name || "")) : [];
+                var swipeRevision = root.workspaceSwipeRevision;
+                if (!overviewWindow.hasGrid)
+                    return [];
+                var swipeWorkspace = overviewWindow.swipeActiveHere ? root.workspaceSwipe.originWorkspace : null;
+                return root.toplevelsForScreen(String(modelData.name || ""), swipeWorkspace);
             }
             property var screenToplevels: []
             // Each listed window's place in screenToplevels, by WindowModel.keyFor.
@@ -4316,6 +4712,29 @@ Item {
             }
             readonly property string screenWorkspaceLabel: root.activeWorkspaceLabelForScreen(String(modelData.name || ""))
             readonly property string screenScopeLabel: root.workspaceScopeLabelForScreen(String(modelData.name || ""))
+            readonly property string swipeOriginWorkspaceLabel: {
+                var swipeRevision = root.workspaceSwipeRevision;
+                if (!overviewWindow.swipeActiveHere || !root.workspaceSwipe.originWorkspace)
+                    return overviewWindow.screenWorkspaceLabel;
+                var workspace = root.workspaceSwipe.originWorkspace;
+                return root.formatWorkspaceLabel(String(workspace.name || workspace.id || "—"));
+            }
+            readonly property string adjacentWorkspaceLabel: {
+                var workspace = overviewWindow.adjacentWorkspace;
+                if (!workspace)
+                    return "—";
+                return root.formatWorkspaceLabel(String(workspace.name || workspace.id || "—"));
+            }
+            function emptyMessageFor(workspaceLabel) {
+                if (root.filterText)
+                    return root.strings.t("overview.empty.noMatches");
+                var app = root.overviewMode === "app-windows";
+                if (root.workspaceScope === "current")
+                    return app
+                        ? root.strings.t("overview.empty.appWorkspace").arg(root.appWindowsName).arg(workspaceLabel)
+                        : root.strings.t("overview.empty.workspace").arg(workspaceLabel);
+                return app ? root.strings.t("overview.empty.app").arg(root.appWindowsName) : root.strings.t("overview.empty.none");
+            }
 
             function focusSettingsCategory() {
                 var settings = settingsLayerLoader.item;
@@ -4549,6 +4968,13 @@ Item {
                         }
                         readonly property var windowLayout: GridLayout.computeLayout(
                             overviewArea.windowRatios, width, height, overviewArea.gap, Style.spacing.sm, root.windowFooterHeight)
+                        readonly property var adjacentWindowRatios: {
+                            var revision = root.modelRevision;
+                            return overviewWindow.adjacentToplevels.map(function (top) { return root.aspectRatioFor(top); });
+                        }
+                        readonly property var adjacentWindowLayout: overviewArea.adjacentWindowRatios.length
+                            ? GridLayout.computeLayout(overviewArea.adjacentWindowRatios, width, height, overviewArea.gap, Style.spacing.sm, root.windowFooterHeight)
+                            : []
 
                         // Reactive window-space origin of cardLayer in Glide
                         // (where keyCatcher and cardLayer have identity
@@ -4587,6 +5013,12 @@ Item {
                                     controller: root
                                     screenToplevels: overviewWindow.screenToplevels
                                     screenSlots: overviewWindow.screenSlots
+                                    adjacentSlots: overviewWindow.adjacentSlots
+                                    adjacentWindowLayout: overviewArea.adjacentWindowLayout
+                                    swipeActive: overviewWindow.swipeActiveHere
+                                    swipeSide: overviewWindow.swipeSide
+                                    swipeProgress: overviewWindow.swipeActiveHere ? root.workspaceSwipeProgress : 0
+                                    swipePageWidth: overviewWindow.layoutWidth
                                     acceptsKeyboard: overviewWindow.acceptsKeyboard || root.multiMonitorMode === "all-monitors"
                                     workspaceStrip: workspaceStripLoader.item
                                     screenName: overviewWindow.screenName
@@ -4633,16 +5065,7 @@ Item {
                         Text {
                             anchors.centerIn: parent
                             visible: overviewWindow.screenToplevels.length === 0
-                            text: {
-                                if (root.filterText)
-                                    return root.strings.t("overview.empty.noMatches");
-                                var app = root.overviewMode === "app-windows";
-                                if (root.workspaceScope === "current")
-                                    return app
-                                        ? root.strings.t("overview.empty.appWorkspace").arg(root.appWindowsName).arg(overviewWindow.screenWorkspaceLabel)
-                                        : root.strings.t("overview.empty.workspace").arg(overviewWindow.screenWorkspaceLabel);
-                                return app ? root.strings.t("overview.empty.app").arg(root.appWindowsName) : root.strings.t("overview.empty.none");
-                            }
+                            text: overviewWindow.emptyMessageFor(overviewWindow.swipeOriginWorkspaceLabel)
                             textFormat: Text.PlainText
                             color: Commons.Color.menu.text
                             opacity: 0.7
@@ -4650,6 +5073,28 @@ Item {
                             font.pixelSize: Style.font.display
                             layer.enabled: visible
                             layer.effect: BackdropShadow {}
+                            transform: Translate {
+                                x: overviewWindow.swipeActiveHere ? root.workspaceSwipeProgress * overviewWindow.layoutWidth : 0
+                            }
+                        }
+
+                        Text {
+                            anchors.centerIn: parent
+                            visible: overviewWindow.swipeActiveHere && overviewWindow.adjacentWorkspace !== null
+                                && overviewWindow.adjacentToplevels.length === 0
+                            text: overviewWindow.emptyMessageFor(overviewWindow.adjacentWorkspaceLabel)
+                            textFormat: Text.PlainText
+                            color: Commons.Color.menu.text
+                            opacity: 0.7
+                            font.family: Style.font.menuFamily
+                            font.pixelSize: Style.font.display
+                            layer.enabled: visible
+                            layer.effect: BackdropShadow {}
+                            transform: Translate {
+                                x: overviewWindow.swipeActiveHere && overviewWindow.swipeSide !== 0
+                                    ? (root.workspaceSwipeProgress - overviewWindow.swipeSide) * overviewWindow.layoutWidth
+                                    : 0
+                            }
                         }
                     }
 

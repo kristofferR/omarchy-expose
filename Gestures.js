@@ -57,6 +57,7 @@ var slots = (function () {
 })();
 
 function isSlot(slot) { return slots.indexOf(slot) !== -1; }
+function isSideSlot(slot) { return slot === "3-side" || slot === "4-side"; }
 
 function parts(slot) {
     var dash = String(slot).indexOf("-");
@@ -147,14 +148,14 @@ function actionFor(slot, stored, fallback, defined) {
 // "<slot>:<fingers>:<direction>:<mode>", and ":take" when Omarchy's gesture
 // there has to make way, which it does for anything but its own. The mode is
 // "omarchy-<slot>" for an Omarchy action placed away from home, and "probe"
-// for one at home, where Omarchy's own runs, unless `pause` moves it aside to
-// put back a paused one.
-function helperArgumentFor(slot, action, mode, defined, pause) {
+// for one at home, where Omarchy's own runs, unless `pause` or `overviewSwipe`
+// moves it aside to wrap it.
+function helperArgumentFor(slot, action, mode, defined, pause, overviewSwipe) {
     var home = omarchyActionAt(slot);
     var theirs = home !== "" && omarchyDefines(slot, defined);
-    var paused = pause && action === "omarchy-switch-workspace";
+    var wrap = (pause || overviewSwipe) && action === "omarchy-switch-workspace";
     if (isOmarchyAction(action)) {
-        if (action === home && !paused)
+        if (action === home && !wrap)
             return helperArgument(slot, "probe", false);
         return helperArgument(slot, "omarchy-" + omarchyHomes[action], theirs);
     }
@@ -174,10 +175,16 @@ function cell(slot, action, state) {
 // them finishes the way they were going.
 var updatePrefix = "expose.window-overview:gesture-update:";
 var endPrefix = "expose.window-overview:gesture-end:";
+// Sent when a horizontal workspace swipe begins inside the overview, followed
+// by "<slot>:<0|1>" where 1 means natural/inverted mapping (swipe left -> next).
+var workspaceSwipePrefix = "expose.window-overview:workspace-swipe:";
 
 // How far the fingers travel, in Hyprland's units, for the whole animation:
 // Hyprland's default workspace swipe distance.
 var travelDistance = 300;
+
+// Maximum rubber-band travel fraction at the first or last workspace boundary.
+var maxBounce = 0.12;
 
 // A flick at least this fast, in animations per second, finishes the way it
 // goes however little of the way it got.
@@ -216,11 +223,133 @@ function parseEnd(text) {
     return parts ? { slot: parts.slot, cancelled: parts.value === "1", time: parts.time } : null;
 }
 
+// A workspace-swipe start event's data after its prefix, as { slot, invert }.
+function parseWorkspaceSwipe(text) {
+    var fields = String(text).split(":");
+    if (fields.length !== 2 || !isSideSlot(fields[0]) || (fields[1] !== "0" && fields[1] !== "1"))
+        return null;
+    return { slot: fields[0], invert: fields[1] === "1" };
+}
+
+// Tracks smoothed gesture velocity in pages/animations per second from
+// Hyprland's event timestamps. Movements sharing a timestamp accumulate into
+// the next non-zero interval; a pause longer than restTime resets smoothing.
+function newVelocityTracker(initialProgress) {
+    var initial = Number(initialProgress) || 0;
+    return { progress: initial, velocity: 0, samples: 0, time: -1, timedProgress: initial };
+}
+
+function recordVelocity(tracker, progress, time) {
+    var elapsed = time - tracker.time;
+    if (tracker.time < 0 || elapsed < 0) {
+        // Nothing to measure from yet, or Hyprland's clock started over.
+        tracker.velocity = 0;
+        tracker.samples = 0;
+    } else if (elapsed > 0) {
+        var velocity = (progress - tracker.timedProgress) * 1000 / elapsed;
+        // The first sample, and the first after a rest, stands alone;
+        // later ones smooth out the jitter.
+        tracker.velocity = tracker.samples > 0 && elapsed <= restTime
+            ? 0.6 * velocity + 0.4 * tracker.velocity : velocity;
+        tracker.samples++;
+    }
+    tracker.progress = progress;
+    // Movements with one timestamp count toward the next one's speed.
+    if (elapsed !== 0) {
+        tracker.time = time;
+        tracker.timedProgress = progress;
+    }
+}
+
+// Velocity at lift, or 0 when the fingers rested longer than restTime or when
+// no lift timestamp was reported.
+function liftVelocity(tracker, time) {
+    return tracker.time >= 0 && time - tracker.time <= restTime ? tracker.velocity : 0;
+}
+
 // How far along the opening animation the fingers stand, 0 to 1, given how
 // far they travelled and whether the gesture opens the overview or closes it.
 function progressFor(distance, opening) {
     var along = Math.max(0, Math.min(1, Number(distance) / travelDistance));
     return opening ? along : 1 - along;
+}
+
+// Signed raw page travel in [-1, 1] for horizontal workspace swiping
+// (negative = fingers moving left, positive = fingers moving right).
+function workspaceRawProgressFor(distance) {
+    return Math.max(-1, Math.min(1, Number(distance) / travelDistance));
+}
+
+// Signed visual progress in [-1, 1], with soft rubber-band resistance at a
+// boundary where no neighbor workspace exists in that direction.
+function workspaceProgressFor(distance, canLeft, canRight) {
+    var raw = Number(distance) / travelDistance;
+    if ((raw < 0 && !canLeft) || (raw > 0 && !canRight)) {
+        var mag = Math.abs(raw);
+        var resisted = maxBounce * (1 - 1 / (1 + mag * 1.5));
+        return raw < 0 ? -resisted : resisted;
+    }
+    return Math.max(-1, Math.min(1, raw));
+}
+
+// Decides whether a horizontal workspace swipe commits left (-1), right (+1),
+// or returns to the origin workspace (0). Opposing flicks cancel back to 0.
+function workspaceSwipeCommit(progress, velocity, cancelled, canLeft, canRight) {
+    if (cancelled)
+        return 0;
+    if (progress < 0) {
+        if (velocity >= flickSpeed)
+            return 0;
+        if (!canLeft)
+            return 0;
+        if (velocity <= -flickSpeed || progress <= -0.5)
+            return -1;
+        return 0;
+    }
+    if (progress > 0) {
+        if (velocity <= -flickSpeed)
+            return 0;
+        if (!canRight)
+            return 0;
+        if (velocity >= flickSpeed || progress >= 0.5)
+            return 1;
+        return 0;
+    }
+    return 0;
+}
+
+// Resolves a horizontal workspace swipe on release when live finger tracking
+// is off or reduced motion is enabled.
+function workspaceSwipeNonInteractiveCommit(distance, cancelled, canLeft, canRight) {
+    if (cancelled)
+        return 0;
+    if (distance <= -1 && canLeft)
+        return -1;
+    if (distance >= 1 && canRight)
+        return 1;
+    return 0;
+}
+
+// Adjacent workspace in the ordered strip list for physical slide direction
+// (-1 for fingers moving left, +1 for fingers moving right). With invert true
+// (Hyprland default), swiping left selects the next workspace; with invert
+// false (Omarchy default), swiping left selects the previous workspace.
+function workspaceSwipeNeighbor(workspaces, activeId, slideDir, invert) {
+    if (!workspaces || !workspaces.length || (slideDir !== -1 && slideDir !== 1))
+        return null;
+    var active = Number(activeId);
+    var currentIndex = -1;
+    for (var index = 0; index < workspaces.length; index++) {
+        if (workspaces[index] && Number(workspaces[index].id) === active) {
+            currentIndex = index;
+            break;
+        }
+    }
+    if (currentIndex < 0)
+        return null;
+    var step = invert ? -slideDir : slideDir;
+    var targetIndex = currentIndex + step;
+    return targetIndex >= 0 && targetIndex < workspaces.length ? workspaces[targetIndex] : null;
 }
 
 // Whether the overview ends open once the fingers lift, given how far along

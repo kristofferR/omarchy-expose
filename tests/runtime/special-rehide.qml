@@ -48,6 +48,7 @@ Item {
     property var gestureTrack: null
     function releaseGestureTrack() {}
     function stopGestureCatchUp() {}
+    function cancelWorkspaceSwipe() {}
     QtObject { id: gestureTrackTimeout; function stop() {} }
     function payloadOptions() { return {}; }
     function appKeysFor() { return []; }

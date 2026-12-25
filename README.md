@@ -156,6 +156,8 @@ Hyprland's swipe goes the other way from Omarchy's by default, with fingers movi
 
 To keep Omarchy's own swipe between workspaces instead, turn on **Pause Omarchy's workspace swipe**: wherever you put Switch workspace, it then does what Omarchy defines, except while Exposé is open.
 
+Turn on **Swipe between workspaces in Exposé** to slide horizontally through that display's workspaces (including empty ones added with **+**) without closing Exposé while showing the current workspace. It works with either **Workspaces** or **Switch workspace**, keeps your swipe direction, follows your fingers when **Gestures follow fingers** is on, and switches immediately on release when animations are off.
+
 ### Three-finger drag
 
 Three-finger drag (`drag_3fg = 1` under `touchpad` in `input.lua`) shares three fingers between dragging and swiping. With libinput 1.31 or later, fingers that move off quickly, about 5 mm within 80 ms, swipe, and anything slower drags; older libinput reports no three-finger swipes at all. A drag whose fingers are already moving as they land can still set off a three-finger gesture: libinput reports the start of a swipe before it cancels it, and Hyprland runs Omarchy's workspace and menu gestures on a cancelled swipe too.
@@ -186,7 +188,8 @@ Open **Settings** from the footer while the overview is open. It is fully keyboa
 - Hot corners on/off, an action for each corner from a list (All windows, App windows, Desktop, Notifications, Apps, Screensaver, Lock screen, Command, or Off; top left opens all windows by default), a command for each Command corner, All displays (off by default), Ignore fullscreen windows (off by default), and activation delay (0–1000 ms of pointer dwell before it fires; 0 is instant)
 - Trackpad gestures: an action from the same list for swipe up, swipe down, pinch, and spread on three and four fingers (four-finger swipe up opens all windows and swipe down the app's windows by default), and a command for each Command gesture
 - Swipe left / right on three and four fingers: Workspaces, a swipe between workspaces that rests while Exposé is open, with its speed (25–200 % of Hyprland's). Omarchy's default gestures show with a star in the grid, and each can be chosen on any other gesture
-- Pause Omarchy's workspace swipe (off by default): Omarchy's own three-finger swipe rests while Exposé is open
+- Swipe between workspaces in Exposé (off by default): slide horizontally between workspaces without closing Exposé while showing the current workspace, using whichever gesture is set to Workspaces or Switch workspace
+- Pause Omarchy's workspace swipe (off by default): Omarchy's own three-finger swipe rests while Exposé is open (unless swiping workspaces in Current scope)
 - Move cursor to the activated window on/off
 - Gestures follow fingers on (default) or off: a gesture that opens or closes the overview moves the windows with your fingers, or plays the whole animation at once
 - Minimize unselected floats (off by default). When you select a tiled window, the floating windows on its workspace are minimized to the dock. Pinned windows and other windows of the selected app stay. It does nothing while the dock is off, since only the dock brings minimized windows back
@@ -237,6 +240,7 @@ omarchy-shell expose gesture 4-up omarchy-console  # Omarchy's gestures anywhere
 omarchy-shell expose gestureCommand 3-up "omarchy-launch-browser"  # the command a Command gesture runs; "" clears it
 omarchy-shell expose gestures                    # JSON: every gesture's action, whether it is on, free, taken, or failed, and Omarchy's default there
 omarchy-shell expose workspaceSwipeSpeed 50      # 25-200 % of Hyprland's swipe speed
+omarchy-shell expose swipeWorkspacesInOverview on # on | off: swipe horizontally between workspaces in Current scope
 omarchy-shell expose pauseWorkspaceSwipes on     # on | off: Omarchy's three-finger swipe rests while Exposé is open
 omarchy-shell expose hotCornerDelay 0            # 0-1000 ms of dwell before it fires
 omarchy-shell expose moveCursorToWindow on       # on | off

@@ -16,8 +16,14 @@ local axis_of = { left = "horizontal", right = "horizontal", up = "vertical", do
 package.path = omarchy_dir .. "/?.lua;" .. package.path
 
 local function hyprland(open_layers, open_surfaces)
-  local state = { gestures = {}, errors = {}, dispatched = {}, handlers = {}, layers = open_layers or 0, surfaces = open_surfaces or 0 }
+  local state = {
+    gestures = {}, errors = {}, dispatched = {}, handlers = {},
+    layers = open_layers or 0, surfaces = open_surfaces or 0,
+    config = { ["gestures:workspace_swipe_invert"] = true },
+  }
   local hl = { dsp = { window = {} } }
+
+  function hl.get_config(key) return state.config[key] end
 
   function hl.dsp.focus(target) return "focus " .. tostring(target.workspace) end
   function hl.dsp.window.move(target) return "move " .. tostring(target.workspace) end
@@ -161,8 +167,8 @@ local function sync(state, slots, options)
     end
   end
 
-  local function place(fingers, direction, from, paused)
-    local status = evaluated(state, function() omarchy("place", fingers, direction, from, paused) end)
+  local function place(fingers, direction, from, paused, paging)
+    local status = evaluated(state, function() omarchy("place", fingers, direction, from, paused, paging) end)
     if status ~= "ok" then omarchy("unplace", fingers, direction) end
     return status
   end
@@ -174,16 +180,17 @@ local function sync(state, slots, options)
     local from = mode:match("^omarchy%-(.+)$")
     if from then
       local paused = options.pause and from == "3-side" or false
+      local paging = options.paging and from == "3-side" or false
       status = "ok"
       if direction == "side" then
         for _, way in ipairs({ "left", "right" }) do
           if from ~= name or took_way[fingers .. "-" .. way] then
-            local one = place(fingers, way, (from:gsub("side", way)), paused)
+            local one = place(fingers, way, (from:gsub("side", way)), paused, paging)
             if one == "taken" then status = "taken" elseif one ~= "ok" and status == "ok" then status = one end
           end
         end
       else
-        status = place(fingers, direction, from, paused)
+        status = place(fingers, direction, from, paused, paging)
       end
       status = status == "ok" and "on" or status
     elseif direction == "side" and mode == "on" then
@@ -563,6 +570,26 @@ scenario(false, function(state)
   expect(state.swipe(4, "left"), "nothing", "open again once a surface is back")
 end, 0, 2)
 
+-- Models Hyprland's real TrackpadGestures.cpp recognition path for horizontal
+-- swipes: start(moves[1]) AND update(moves[1]) both receive the recognition
+-- event, followed by update(moves[2..n]) and finish.
+local function follow_horizontal(state, fingers, direction, moves, cancelled)
+  for _, gesture in ipairs(state.gestures) do
+    if gesture.fingers == fingers and (gesture.direction == direction or gesture.direction == axis_of[direction]) then
+      state.dispatched = {}
+      if type(gesture.action) ~= "table" then return "not-table" end
+      for index, move in ipairs(moves) do move.time_ms = 1000 + index end
+      if gesture.action.start then gesture.action.start(moves[1]) end
+      for index = 1, #moves do
+        if gesture.action.update then gesture.action.update(moves[index]) end
+      end
+      if gesture.action.finish then gesture.action.finish({ cancelled = cancelled or false, time_ms = 2000 }) end
+      return table.concat(state.dispatched, " | ")
+    end
+  end
+  return "unmatched"
+end
+
 if file then
   scenario(true, function(state, omarchy)
     sync(state, slots(paused_home), { pause = true })
@@ -573,6 +600,135 @@ if file then
     _G.__omarchy_expose_set_open(true)
     sync(state, slots(paused_home), { pause = true })
     expect(state.swipe(3, "left"), "nothing", "a run while open keeps it paused")
+  end, 0, 1)
+
+  -- Overview workspace paging with Hyprland's Workspaces action: scales delta
+  -- by workspaceSwipeSpeed once, reads gestures:workspace_swipe_invert, does
+  -- not double-count the recognition event, and rests when paging is off.
+  scenario(false, function(state)
+    sync(state, slots({ ["4-side"] = { "on", true } }), { speed = 0.5 })
+    _G.__omarchy_expose_set_open(true, false)
+    expect(follow_horizontal(state, 4, "left", { { delta = { x = -20, y = 0 } } }, false), "",
+      "Workspaces rests while Exposé is open without paging")
+    _G.__omarchy_expose_set_open(true, true)
+    expect(follow_horizontal(state, 4, "left", { { delta = { x = -20, y = 0 } }, { delta = { x = -40, y = 0 } }, { delta = { x = 10, y = 0 } } }, false),
+      table.concat({
+        "event expose.window-overview:workspace-swipe:4-side:1",
+        "event expose.window-overview:gesture-update:4-side:-10.0:1001",
+        "event expose.window-overview:gesture-update:4-side:-30.0:1002",
+        "event expose.window-overview:gesture-update:4-side:-25.0:1003",
+        "event expose.window-overview:gesture-end:4-side:0:2000",
+      }, " | "), "Workspaces emits scaled signed horizontal events without double-counting start")
+    state.config["gestures:workspace_swipe_invert"] = false
+    expect(follow_horizontal(state, 4, "right", { { delta = { x = 30, y = 0 } } }, true),
+      table.concat({
+        "event expose.window-overview:workspace-swipe:4-side:0",
+        "event expose.window-overview:gesture-update:4-side:15.0:1001",
+        "event expose.window-overview:gesture-end:4-side:1:2000",
+      }, " | "), "Workspaces respects gestures:workspace_swipe_invert = false and cancellation")
+    -- Re-sync while open preserves open+paging state and updates speed.
+    sync(state, slots({ ["4-side"] = { "on", true } }), { speed = 1 })
+    expect(follow_horizontal(state, 4, "left", { { delta = { x = -12, y = 0 } } }, false),
+      table.concat({
+        "event expose.window-overview:workspace-swipe:4-side:0",
+        "event expose.window-overview:gesture-update:4-side:-12.0:1001",
+        "event expose.window-overview:gesture-end:4-side:0:2000",
+      }, " | "), "reload/resync while open keeps paging active with updated speed")
+    -- Last surface closing ends both open and paging and restores built-in swipe.
+    state.surface("closed")
+    expect(state.swipe(4, "left"), "workspace", "last surface gone restores Hyprland workspace swipe")
+  end, 0, 1)
+
+  -- Overview workspace paging with Omarchy's Switch workspace (at home,
+  -- remapped to 4-side, with and without pause, and with a half-removed pair).
+  -- Omarchy's Move window is never turned into workspace paging.
+  scenario(true, function(state, omarchy)
+    local result = sync(state, slots({ ["3-side"] = { "omarchy-3-side", true } }), { pause = false, paging = true })
+    expect(result["3-side"], "on omarchy", "Omarchy's 3-side wrapped for overview paging")
+    -- Closed: invokes original Omarchy action; cancelled swipe is ignored.
+    expect(state.swipe(3, "left"), omarchy["3-left"], "closed Omarchy swipe left runs original action")
+    expect(state.swipe(3, "left", true), "nothing", "closed cancelled Omarchy swipe is ignored")
+    -- Open without paging (All scope) and pause=false: runs original Omarchy action.
+    _G.__omarchy_expose_set_open(true, false)
+    expect(state.swipe(3, "left"), omarchy["3-left"], "All scope with pause=false preserves original action")
+    -- Open with paging (Current scope): emits signed horizontal events with invert=0.
+    _G.__omarchy_expose_set_open(true, true)
+    expect(follow_horizontal(state, 3, "left", { { delta = { x = -25, y = 0 } }, { delta = { x = 40, y = 0 } } }, false),
+      table.concat({
+        "event expose.window-overview:workspace-swipe:3-side:0",
+        "event expose.window-overview:gesture-update:3-side:-25.0:1001",
+        "event expose.window-overview:gesture-update:3-side:15.0:1002",
+        "event expose.window-overview:gesture-end:3-side:0:2000",
+      }, " | "), "Omarchy 3-side emits unscaled horizontal events and supports reversal")
+    expect(state.swipe(4, "left"), omarchy["4-left"], "Omarchy 4-side Move window is untouched")
+
+    -- With pause=true and paging=true: rests in All scope, pages in Current scope.
+    sync(state, slots({ ["3-side"] = { "omarchy-3-side", true } }), { pause = true, paging = true })
+    _G.__omarchy_expose_set_open(true, false)
+    expect(state.swipe(3, "left"), "nothing", "All scope with pause=true rests")
+    _G.__omarchy_expose_set_open(true, true)
+    expect(follow_horizontal(state, 3, "right", { { delta = { x = 18, y = 0 } } }, false),
+      table.concat({
+        "event expose.window-overview:workspace-swipe:3-side:0",
+        "event expose.window-overview:gesture-update:3-side:18.0:1001",
+        "event expose.window-overview:gesture-end:3-side:0:2000",
+      }, " | "), "Current scope with pause=true and paging=true still pages")
+
+    -- Remapped: Switch workspace on 4-side emits slot 4-side; Move window on 3-side stays untouched.
+    sync(state, slots({
+      ["3-side"] = { "omarchy-4-side", true },
+      ["4-side"] = { "omarchy-3-side", true },
+    }), { pause = true, paging = true })
+    expect(state.swipe(3, "left"), omarchy["4-left"], "remapped Move window on 3-side stays Move window")
+    expect(follow_horizontal(state, 4, "left", { { delta = { x = -15, y = 0 } } }, false),
+      table.concat({
+        "event expose.window-overview:workspace-swipe:4-side:0",
+        "event expose.window-overview:gesture-update:4-side:-15.0:1001",
+        "event expose.window-overview:gesture-end:4-side:0:2000",
+      }, " | "), "remapped Switch workspace on 4-side emits destination slot 4-side")
+  end, 0, 1)
+
+  -- Half-removed pair: a direction removed by user config stays removed even with paging=true.
+  scenario(true, function(state, omarchy)
+    state.hl.gesture({ fingers = 3, direction = "right", action = "unset" })
+    sync(state, slots({ ["3-side"] = { "omarchy-3-side", true } }), { pause = false, paging = true })
+    expect(state.swipe(3, "right"), "unmatched", "user-removed 3-right stays removed")
+    _G.__omarchy_expose_set_open(true, true)
+    expect(follow_horizontal(state, 3, "left", { { delta = { x = -10, y = 0 } } }, false),
+      table.concat({
+        "event expose.window-overview:workspace-swipe:3-side:0",
+        "event expose.window-overview:gesture-update:3-side:-10.0:1001",
+        "event expose.window-overview:gesture-end:3-side:0:2000",
+      }, " | "), "remaining 3-left still pages")
+    expect(state.swipe(3, "right"), "unmatched", "user-removed 3-right stays unmatched while open")
+  end, 0, 1)
+
+  -- User horizontal gesture conflict: refused as taken and preserved.
+  scenario(false, function(state)
+    state.hl.gesture({ fingers = 4, direction = "horizontal", action = "resize" })
+    local result = sync(state, slots({ ["4-side"] = { "on", true } }), { speed = 1, paging = true })
+    expect(result["4-side"], "taken", "user horizontal gesture still refuses Exposé")
+    _G.__omarchy_expose_set_open(true, true)
+    expect(state.swipe(4, "left"), "resize", "user horizontal gesture stays active")
+  end, 0, 1)
+
+  -- Live upgrade without hyprctl reload: an older _G.expose_gestures table
+  -- without `paging` and an older 1-arg hook are upgraded in place.
+  scenario(false, function(state)
+    _G.expose_gestures = {
+      layers = 0, surfaces = 1, open = false,
+      omarchy = {}, taken = {}, placed = {}, swipes = {},
+    }
+    _G.__omarchy_expose_set_open = function(open) _G.expose_gestures.open = open == true end
+    sync(state, slots({ ["4-side"] = { "on", true } }), { speed = 1 })
+    _G.__omarchy_expose_set_open(true, true)
+    expect(_G.expose_gestures.paging, true, "upgraded hook sets state.paging")
+    expect(follow_horizontal(state, 4, "left", { { delta = { x = -10, y = 0 } } }, false),
+      table.concat({
+        "event expose.window-overview:workspace-swipe:4-side:1",
+        "event expose.window-overview:gesture-update:4-side:-10.0:1001",
+        "event expose.window-overview:gesture-end:4-side:0:2000",
+      }, " | "), "upgraded live Lua state emits paging events without reload")
   end, 0, 1)
 end
 

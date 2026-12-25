@@ -1236,7 +1236,7 @@ Item {
             [livePreviewsToggle, selectionStyleChoices, previewPlacementChoices, movePointerToggle, minimizeFloatingToggle, closeButtonToggle, closeButtonSideChoices, reorderWindowsToggle],
             [windowFooterChoices, workspaceLabelStyleChoices],
             [initialWorkspaceScopeChoices, displayModeChoicesControl, specialWorkspacesToggle, workspaceStripToggle, workspaceDragToggle, workspaceStripIconsToggle, workspaceStripMinimumSlider],
-            [hotCornerToggle, hotCornerTopLeftAction, hotCornerTopLeftCommand, hotCornerTopRightAction, hotCornerTopRightCommand, hotCornerBottomLeftAction, hotCornerBottomLeftCommand, hotCornerBottomRightAction, hotCornerBottomRightCommand, hotCornerAllDisplaysToggle, hotCornerIgnoreFullscreenToggle, hotCornerDelaySlider].concat(settingsView.gestureFocusItems(), [pauseWorkspaceSwipesToggle, workspaceSwipeSpeedSlider]),
+            [hotCornerToggle, hotCornerTopLeftAction, hotCornerTopLeftCommand, hotCornerTopRightAction, hotCornerTopRightCommand, hotCornerBottomLeftAction, hotCornerBottomLeftCommand, hotCornerBottomRightAction, hotCornerBottomRightCommand, hotCornerAllDisplaysToggle, hotCornerIgnoreFullscreenToggle, hotCornerDelaySlider].concat(settingsView.gestureFocusItems(), [swipeWorkspacesInOverviewToggle, pauseWorkspaceSwipesToggle, workspaceSwipeSpeedSlider]),
             [motionAnimateButton, animationStyleChoices, animationSameSpeedToggle, slideDirectionChoices, slideDirectionInChoices, slideDirectionOutChoices, animationSpeedSlider, animationInSlider, animationOutSlider, gestureFollowsFingersToggle]
         ];
         return settingsView.availableFocusItems([categoryButton].concat(controls[settingsView.controller.settingsCategoryIndex] || [],
@@ -2043,6 +2043,19 @@ Item {
                             font.family: Style.font.menuFamily
                             font.pixelSize: Style.font.caption
                             wrapMode: Text.WordWrap
+                        }
+
+                        SettingRow {
+                            label: settingsView.tr("settings.swipeWorkspacesInOverview")
+                            description: settingsView.tr("settings.swipeWorkspacesInOverview.description")
+
+                            Item { Layout.fillWidth: true }
+
+                            SettingToggle {
+                                id: swipeWorkspacesInOverviewToggle
+                                checked: settingsView.controller.swipeWorkspacesInOverview
+                                onToggled: function (checked) { settingsView.controller.setSetting("swipeWorkspacesInOverview", checked); }
+                            }
                         }
 
                         SettingRow {

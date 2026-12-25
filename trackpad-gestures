@@ -1,7 +1,7 @@
 #!/bin/bash
 # Registers Exposé's trackpad gestures with Hyprland and reports which are free.
 #
-# Usage: trackpad-gestures [speed:<percent>] [pause:<0|1>] <slot>:<fingers>:<direction>:<on|follow|probe>[:take]...
+# Usage: trackpad-gestures [speed:<percent>] [pause:<0|1>] [paging:<0|1>] <slot>:<fingers>:<direction>:<on|follow|probe>[:take]...
 #
 # Each gesture is first removed, in case an earlier run registered it. "on"
 # registers it again, "follow" likewise and reporting every movement; "probe"
@@ -20,7 +20,8 @@
 # The direction "side" is the swipe left and right: "on" sets up Hyprland's
 # workspace swipe on those fingers, at "speed" percent of Hyprland's own.
 # "pause:1" keeps Omarchy's swipe between workspaces, from 3-side, idle while
-# Exposé is open wherever it is placed.
+# Exposé is open wherever it is placed. "paging:1" lets it emit horizontal
+# swipe events while Exposé is open in Current workspace scope.
 set -uo pipefail
 
 # Hyprland loads the Lua files from its own working directory, so the paths are absolute.
@@ -48,12 +49,15 @@ take() {
 
 percent=100
 pause=0
+paging=0
 specs=()
 for spec in "$@"; do
   if [[ $spec =~ ^speed:([1-9][0-9]{1,2})$ ]]; then
     percent=${BASH_REMATCH[1]}
   elif [[ $spec =~ ^pause:([01])$ ]]; then
     pause=${BASH_REMATCH[1]}
+  elif [[ $spec =~ ^paging:([01])$ ]]; then
+    paging=${BASH_REMATCH[1]}
   elif [[ $spec =~ ^[0-9]-[a-z]+:[0-9]:[a-z]+:(on|follow|probe|omarchy-[0-9]-[a-z]+)(:take)?$ ]]; then
     specs+=("$spec")
   else
@@ -86,7 +90,7 @@ done
 # Hyprland refused.
 placed() {
   local output
-  if output=$(run_omarchy "'place', $1, '$2', '$3', $4"); then
+  if output=$(run_omarchy "'place', $1, '$2', '$3', $4, $5"); then
     return 0
   fi
   run_omarchy "'unplace', $1, '$2'" >/dev/null
@@ -99,18 +103,20 @@ for spec in "${specs[@]}"; do
   if [[ $mode == omarchy-* ]]; then
     from=${mode#omarchy-}
     paused=false
+    can_page=false
     ((pause)) && [[ $from == 3-side ]] && paused=true
+    ((paging)) && [[ $from == 3-side ]] && can_page=true
     state=on
     if [[ $direction == side ]]; then
       for way in left right; do
         # Back at home, only what was there to take: one the config removed
         # stays removed.
         [[ $from == "$slot" && -z ${took_way[$fingers-$way]:-} ]] && continue
-        placed "$fingers" "$way" "${from%-side}-$way" "$paused"
+        placed "$fingers" "$way" "${from%-side}-$way" "$paused" "$can_page"
         case $? in 1) state=taken ;; 2) [[ $state == on ]] && state=failed ;; esac
       done
     else
-      placed "$fingers" "$direction" "$from" "$paused"
+      placed "$fingers" "$direction" "$from" "$paused" "$can_page"
       case $? in 1) state=taken ;; 2) state=failed ;; esac
     fi
   elif [[ $direction == side && $mode == on ]]; then
