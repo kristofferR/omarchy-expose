@@ -1909,7 +1909,9 @@ Item {
         if (corner)
             return root.setHotCornerAction(corner, value);
         var next = SettingsSchema.normalize(name, value, root[name]);
-        if (next !== root[name])
+        // This one's default moves, so a choice that matches it is stored too.
+        var current = name === "swipeWorkspacesInOverview" ? root.storedSwipeInOverview : root[name];
+        if (next !== current)
             root.updatePluginSetting(name, next);
         return next;
     }
