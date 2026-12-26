@@ -156,7 +156,7 @@ Hyprland's swipe goes the other way from Omarchy's by default, with fingers movi
 
 To keep Omarchy's own swipe between workspaces instead, turn on **Pause Omarchy's workspace swipe**: wherever you put Switch workspace, it then does what Omarchy defines, except while Exposé is open.
 
-Turn on **Swipe between workspaces in Exposé** to slide horizontally through that display's workspaces (including empty ones added with **+**) without closing Exposé while showing the current workspace. It works with either **Workspaces** or **Switch workspace**, keeps your swipe direction, follows your fingers when **Gestures follow fingers** is on, and switches immediately on release when animations are off.
+**Swipe between workspaces in Exposé** slides horizontally through that display's workspaces (including empty ones added with **+**) without closing Exposé while showing the current workspace. It works with either **Workspaces** or **Switch workspace**, keeps your swipe direction, follows your fingers when **Gestures follow fingers** is on, and switches immediately on release when animations are off. It is on by default once Exposé handles your workspace swipe: when you choose **Workspaces**, move **Switch workspace** to four fingers, or turn on **Pause Omarchy's workspace swipe**. Otherwise turn it on yourself; Exposé then takes over Omarchy's three-finger swipe, and with it any gesture your own config put there.
 
 ### Three-finger drag
 
@@ -188,7 +188,7 @@ Open **Settings** from the footer while the overview is open. It is fully keyboa
 - Hot corners on/off, an action for each corner from a list (All windows, App windows, Desktop, Notifications, Apps, Screensaver, Lock screen, Command, or Off; top left opens all windows by default), a command for each Command corner, All displays (off by default), Ignore fullscreen windows (off by default), and activation delay (0–1000 ms of pointer dwell before it fires; 0 is instant)
 - Trackpad gestures: an action from the same list for swipe up, swipe down, pinch, and spread on three and four fingers (four-finger swipe up opens all windows and swipe down the app's windows by default), and a command for each Command gesture
 - Swipe left / right on three and four fingers: Workspaces, a swipe between workspaces that rests while Exposé is open, with its speed (25–200 % of Hyprland's). Omarchy's default gestures show with a star in the grid, and each can be chosen on any other gesture
-- Swipe between workspaces in Exposé (off by default): slide horizontally between workspaces without closing Exposé while showing the current workspace, using whichever gesture is set to Workspaces or Switch workspace
+- Swipe between workspaces in Exposé (on by default only where Exposé already handles the swipe): slide horizontally between workspaces without closing Exposé while showing the current workspace, using whichever gesture is set to Workspaces or Switch workspace
 - Pause Omarchy's workspace swipe (off by default): Omarchy's own three-finger swipe rests while Exposé is open (unless swiping workspaces in Current scope)
 - Move cursor to the activated window on/off
 - Gestures follow fingers on (default) or off: a gesture that opens or closes the overview moves the windows with your fingers, or plays the whole animation at once

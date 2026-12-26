@@ -154,6 +154,7 @@ var specs = {
     pauseWorkspaceSwipes: { fallback: false },
     // Whether horizontal workspace swipes page between workspaces inside
     // Exposé while showing the current workspace.
+    // Without a stored value, see Gestures.swipesInOverview.
     swipeWorkspacesInOverview: { fallback: false },
     livePreviews: { fallback: true },
     moveCursorToWindow: { fallback: true },

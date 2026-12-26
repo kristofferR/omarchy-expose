@@ -219,7 +219,9 @@ Item {
     // inside the overview while showing the current workspace.
     readonly property int workspaceSwipeSpeed: SettingsSchema.read(root.pluginEntry, "workspaceSwipeSpeed")
     readonly property bool pauseWorkspaceSwipes: SettingsSchema.read(root.pluginEntry, "pauseWorkspaceSwipes")
-    readonly property bool swipeWorkspacesInOverview: SettingsSchema.read(root.pluginEntry, "swipeWorkspacesInOverview")
+    readonly property var storedSwipeInOverview: root.pluginEntry ? root.pluginEntry.swipeWorkspacesInOverview : undefined
+    readonly property bool swipeWorkspacesInOverview: Gestures.swipesInOverview(
+        root.storedSwipeInOverview, root.pauseWorkspaceSwipes, root.gestureActions)
     onSwipeWorkspacesInOverviewChanged: {
         if (!root.swipeWorkspacesInOverview)
             root.cancelWorkspaceSwipe();
@@ -236,7 +238,7 @@ Item {
             var action = pluginSettings.ready ? root.gestureActions[slot] : "off";
             return Gestures.helperArgumentFor(slot, action, root.gestureHelperMode(slot), root.omarchyGestures,
                 pluginSettings.ready && root.pauseWorkspaceSwipes,
-                pluginSettings.ready && root.swipeWorkspacesInOverview);
+                pluginSettings.ready && root.storedSwipeInOverview === true);
         }))
     readonly property string gestureRegistration: pluginSettings.ready ? "ready:" + root.gestureHelperArguments.join(",") : ""
 
@@ -3918,7 +3920,7 @@ Item {
             var corner = root.cornerForSetting(name);
             if (corner)
                 return root.hotCornerActions[corner];
-            var value = SettingsSchema.read(root.pluginEntry, name);
+            var value = name === "swipeWorkspacesInOverview" ? root.swipeWorkspacesInOverview : SettingsSchema.read(root.pluginEntry, name);
             return typeof value === "boolean" ? (value ? "on" : "off") : String(value);
         }
         // The overview's own keys. Each answers "closed" unless it is open.
