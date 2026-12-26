@@ -256,6 +256,44 @@ Item {
             compare(root.workspaceSwipeProgress, 0);
         }
 
+        function arrive(workspace) {
+            mon1.activeWorkspace = workspace;
+            Hyprland.focusedWorkspace = workspace;
+            root.handleDisplayStateChanged();
+        }
+
+        function test_wheelSlidesOneWorkspacePerNotch() {
+            // The wheel does not depend on the trackpad setting.
+            root.swipeWorkspacesInOverview = false;
+            // Half a notch does nothing yet; the second half slides down to ws3.
+            root.wheelWorkspaces(-60);
+            compare(root.workspaceSwipe, null);
+            root.wheelWorkspaces(-60);
+            compare(Hyprland.dispatched.length, 1);
+            verify(Hyprland.dispatched[0].indexOf("workspace = '3'") !== -1);
+            compare(root.workspaceSwipe.phase, "settling");
+
+            // Two notches back up during the slide follow it one by one.
+            root.wheelWorkspaces(120);
+            root.wheelWorkspaces(120);
+            compare(Hyprland.dispatched.length, 1);
+            arrive(ws3);
+            tryVerify(function () { return Hyprland.dispatched.length === 2; }, 1000);
+            verify(Hyprland.dispatched[1].indexOf("workspace = '2'") !== -1);
+            arrive(ws2);
+            tryVerify(function () { return Hyprland.dispatched.length === 3; }, 1000);
+            verify(Hyprland.dispatched[2].indexOf("workspace = '1'") !== -1);
+            arrive(ws1);
+            tryCompare(root, "workspaceSwipe", null, 1000);
+
+            // Nothing lies above the first one.
+            root.wheelWorkspaces(120);
+            compare(root.workspaceSwipe, null);
+            compare(root.workspaceWheelSteps, 0);
+            compare(Hyprland.dispatched.length, 3);
+            root.swipeWorkspacesInOverview = true;
+        }
+
         function test_commitCompositorBeforeAnimationHoldsUntilSettled() {
             // Start on ws2 with invert=false (Omarchy: left -> ws1).
             root.beginWorkspaceSwipe("3-side", false);
