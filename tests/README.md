@@ -56,6 +56,12 @@ into an offscreen Qt Quick test. It checks immediate activation, one-shot dwell,
 exit/disable cancellation, and transitions through the overlapping strips in both
 directions. It runs as part of `./validate`.
 
+`tests/check-keyboard-release.lua` runs the Lua that focuses a chosen window in a
+model of Hyprland's layers and timers. It checks that the focus waits until the
+overview on every display has let go of the keyboard, gives up waiting on a
+display that never does, and is cancelled when the overview opens again. It runs
+as part of `./validate`.
+
 `./tests/check-special-rehide-runtime` likewise extracts `open()`,
 `startDismiss()`, and the code that keeps a hidden special workspace hidden, and
 feeds it simulated Hyprland events. It checks that the workspace is hidden again
