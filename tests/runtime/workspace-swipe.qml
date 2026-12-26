@@ -256,6 +256,90 @@ Item {
             compare(root.workspaceSwipeProgress, 0);
         }
 
+        function arrive(workspace) {
+            mon1.activeWorkspace = workspace;
+            Hyprland.focusedWorkspace = workspace;
+            root.handleDisplayStateChanged();
+        }
+
+        function test_wheelSlidesOneWorkspacePerNotch() {
+            // The wheel does not depend on the trackpad setting.
+            root.swipeWorkspacesInOverview = false;
+            // Half a notch does nothing yet; the second half slides down to ws3.
+            root.wheelWorkspaces(-60, "DP-1");
+            compare(root.workspaceSwipe, null);
+            root.wheelWorkspaces(-60, "DP-1");
+            compare(Hyprland.dispatched.length, 1);
+            verify(Hyprland.dispatched[0].indexOf("workspace = '3'") !== -1);
+            compare(root.workspaceSwipe.phase, "settling");
+
+            // Two notches back up during the slide follow it one by one.
+            root.wheelWorkspaces(120, "DP-1");
+            root.wheelWorkspaces(120, "DP-1");
+            compare(Hyprland.dispatched.length, 1);
+            arrive(ws3);
+            tryVerify(function () { return Hyprland.dispatched.length === 2; }, 1000);
+            verify(Hyprland.dispatched[1].indexOf("workspace = '2'") !== -1);
+            arrive(ws2);
+            tryVerify(function () { return Hyprland.dispatched.length === 3; }, 1000);
+            verify(Hyprland.dispatched[2].indexOf("workspace = '1'") !== -1);
+            arrive(ws1);
+            tryCompare(root, "workspaceSwipe", null, 1000);
+
+            // Nothing lies above the first one.
+            root.wheelWorkspaces(120, "DP-1");
+            compare(root.workspaceSwipe, null);
+            compare(root.workspaceWheelSteps, 0);
+            compare(Hyprland.dispatched.length, 3);
+            root.swipeWorkspacesInOverview = true;
+        }
+
+        function test_wheelStaysWithTheDisplayItWasTurnedOver() {
+            // Two notches over DP-1, then the pointer moves to the other
+            // display: the ones still to slide stay on DP-1.
+            mon1.activeWorkspace = ws1;
+            Hyprland.focusedWorkspace = ws1;
+            root.wheelWorkspaces(-240, "DP-1");
+            compare(Hyprland.dispatched.length, 1);
+            root.pointerSurface = { hasGrid: true, screenName: "HDMI-A-1", pointerInside: true };
+            arrive(ws2);
+            tryVerify(function () { return Hyprland.dispatched.length === 2; }, 1000);
+            verify(Hyprland.dispatched[1].indexOf("workspace = '3'") !== -1);
+            compare(root.workspaceSwipe.gridScreen, "DP-1");
+
+            // Turned over the other one meanwhile, it follows there.
+            root.wheelWorkspaces(-120, "HDMI-A-1");
+            arrive(ws3);
+            tryVerify(function () { return Hyprland.dispatched.length === 3; }, 1000);
+            verify(Hyprland.dispatched[2].indexOf("workspace = '12'") !== -1);
+            compare(root.workspaceSwipe.gridScreen, "HDMI-A-1");
+        }
+
+        function test_wheelInOneGridTurnsItsOwnDisplay() {
+            // One grid for all displays, on DP-1, with the other one focused.
+            root.multiMonitorMode = "mirrored";
+            Hyprland.focusedWorkspace = ws11;
+            root.wheelWorkspaces(-120, "DP-1");
+            compare(Hyprland.dispatched.length, 1);
+            verify(Hyprland.dispatched[0].indexOf("workspace = '3'") !== -1);
+            compare(root.workspaceSwipe.monitorScreen, "DP-1");
+            // It slides away from what the grid showed.
+            compare(root.workspaceSwipe.originWorkspace.id, 11);
+            root.reconcileWorkspaceSwipe();
+            verify(root.workspaceSwipe !== null);
+            arrive(ws3);
+            tryCompare(root, "workspaceSwipe", null, 1000);
+            compare(root.workspaceSwipeProgress, 0);
+        }
+
+        function test_wheelTravelEndsWithTheSession() {
+            root.wheelWorkspaces(-60, "DP-1");
+            root.cancelWorkspaceSwipe();
+            root.wheelWorkspaces(-60, "DP-1");
+            compare(root.workspaceSwipe, null);
+            compare(Hyprland.dispatched.length, 0);
+        }
+
         function test_commitCompositorBeforeAnimationHoldsUntilSettled() {
             // Start on ws2 with invert=false (Omarchy: left -> ws1).
             root.beginWorkspaceSwipe("3-side", false);

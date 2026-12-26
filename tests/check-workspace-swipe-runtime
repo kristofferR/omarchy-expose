@@ -12,7 +12,8 @@ functions=(
   monitorForScreen workspaceForScreen stripWorkspacesForScreen
   isOnScreen toplevelsOnScreen toplevelsForScreen
   workspaceSwipeTarget activeWorkspaceForSwipe
-  beginWorkspaceSwipe updateWorkspaceSwipe endWorkspaceSwipe
+  beginWorkspaceSwipe updateWorkspaceSwipe endWorkspaceSwipe settleWorkspaceSwipe
+  wheelWorkspaces stepWorkspaceByWheel
   onWorkspaceSwipeAnimationFinished reconcileWorkspaceSwipe
   completeWorkspaceSwipe cancelWorkspaceSwipe unlockWorkspaceSwipeGeometry
   setWorkspaceScope setFilter handleDisplayStateChanged

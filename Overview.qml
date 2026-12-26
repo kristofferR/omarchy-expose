@@ -494,8 +494,10 @@ Item {
     // geometry Behaviors do not animate incoming or pinned cards into place.
     property bool workspaceSwipeGeometryLocked: false
     property string workspaceSwipeGridScreen: ""
-    readonly property bool canSwipeWorkspaces: root.swipeWorkspacesInOverview
-        && root.opened && root.surfaceMounted && root.motionSettled
+    readonly property bool canSwipeWorkspaces: root.swipeWorkspacesInOverview && root.canSlideWorkspaces
+    // Without the setting, which is about trackpad gestures: the wheel over the
+    // workspace strip slides too.
+    readonly property bool canSlideWorkspaces: root.opened && root.surfaceMounted && root.motionSettled
         && root.workspaceScope === "current"
         && !root.settingsOpen
         && !root.previewToplevel && !root.previewExitToplevel
@@ -503,6 +505,11 @@ Item {
         && !root.gestureTrack
         && !overviewMotionAnimation.running
         && !root.glideGateActive
+    // Wheel travel short of a notch, and notches still to slide; up is positive.
+    property real workspaceWheelTravel: 0
+    property int workspaceWheelSteps: 0
+    // The display whose strip the wheel was turned over; both belong to it.
+    property string workspaceWheelScreen: ""
     readonly property string workspaceGestureNotifyState: (root.surfaceMounted ? "1" : "0") + ":" + (root.canSwipeWorkspaces ? "1" : "0")
     onWorkspaceGestureNotifyStateChanged: root.notifyWorkspaceGesture(root.surfaceMounted, root.canSwipeWorkspaces)
 
@@ -534,21 +541,26 @@ Item {
         return { gridScreen: grid, monitorScreen: monitor };
     }
 
-    function activeWorkspaceForSwipe(monitorScreen) {
+    // The wheel turns the workspaces of the display it is over, focused or not.
+    function activeWorkspaceForSwipe(monitorScreen, slot) {
+        if (slot === "wheel") {
+            var monitor = root.monitorForScreen(monitorScreen);
+            return monitor && monitor.activeWorkspace || null;
+        }
         if (root.multiMonitorMode === "mirrored")
             return Hyprland.focusedWorkspace || null;
         return root.workspaceForScreen(monitorScreen);
     }
 
     function beginWorkspaceSwipe(slot, invert) {
-        if (!root.canSwipeWorkspaces || !Gestures.isSideSlot(slot))
+        if (slot === "wheel" ? !root.canSlideWorkspaces : !root.canSwipeWorkspaces || !Gestures.isSideSlot(slot))
             return;
         if (root.workspaceSwipe) {
             var prior = root.workspaceSwipe;
             if (prior.phase !== "settling" || !prior.compositorDone)
                 return;
             if (prior.targetWorkspace) {
-                var live = root.activeWorkspaceForSwipe(prior.monitorScreen);
+                var live = root.activeWorkspaceForSwipe(prior.monitorScreen, prior.slot);
                 if (!live || Number(live.id) !== Number(prior.targetWorkspace.id)) {
                     root.cancelWorkspaceSwipe();
                     return;
@@ -556,10 +568,12 @@ Item {
             }
             root.completeWorkspaceSwipe();
         }
-        var target = root.workspaceSwipeTarget();
+        var target = slot === "wheel"
+            ? { gridScreen: root.workspaceWheelScreen, monitorScreen: root.workspaceWheelScreen }
+            : root.workspaceSwipeTarget();
         if (!target.gridScreen || !target.monitorScreen)
             return;
-        var current = root.activeWorkspaceForSwipe(target.monitorScreen);
+        var current = root.activeWorkspaceForSwipe(target.monitorScreen, slot);
         var workspaces = root.stripWorkspacesForScreen(target.monitorScreen);
         if (!current || !workspaces.length)
             return;
@@ -580,7 +594,9 @@ Item {
             interactive: root.gestureFollowsFingers && !Style.reduceMotion,
             gridScreen: target.gridScreen,
             monitorScreen: target.monitorScreen,
-            originWorkspace: current,
+            // What the grid shows, which with all displays in one grid can be
+            // the workspace of another display.
+            originWorkspace: slot === "wheel" ? root.workspaceForScreen(target.gridScreen) : current,
             originWorkspaceId: originId,
             leftNeighbor: Gestures.workspaceSwipeNeighbor(workspaces, originId, -1, invert === true),
             rightNeighbor: Gestures.workspaceSwipeNeighbor(workspaces, originId, 1, invert === true),
@@ -621,6 +637,12 @@ Item {
             ? Gestures.workspaceSwipeCommit(root.workspaceSwipeProgress, Gestures.liftVelocity(swipe.tracker, time),
                 cancelled === true, canLeft, canRight)
             : Gestures.workspaceSwipeNonInteractiveCommit(swipe.distance, cancelled === true, canLeft, canRight);
+        root.settleWorkspaceSwipe(targetDir);
+    }
+
+    // Slides to the neighbor on one side, or back to where it began for 0.
+    function settleWorkspaceSwipe(targetDir) {
+        var swipe = root.workspaceSwipe;
         var targetWorkspace = targetDir < 0 ? swipe.leftNeighbor : (targetDir > 0 ? swipe.rightNeighbor : null);
         // Revalidate that the target still belongs to this monitor (including
         // placeholders) and has not been claimed by another monitor while
@@ -664,6 +686,42 @@ Item {
         workspaceSwipeAnimation.start();
     }
 
+    // The wheel over the strip: one workspace for each notch, down to the next.
+    // Notches turned during a slide follow it.
+    function wheelWorkspaces(delta, screenName) {
+        if (screenName !== root.workspaceWheelScreen) {
+            root.workspaceWheelScreen = screenName;
+            root.workspaceWheelTravel = 0;
+            root.workspaceWheelSteps = 0;
+        }
+        if (delta * root.workspaceWheelTravel < 0)
+            root.workspaceWheelTravel = 0;
+        if (delta * root.workspaceWheelSteps < 0)
+            root.workspaceWheelSteps = 0;
+        root.workspaceWheelTravel += delta;
+        var notches = Math.trunc(root.workspaceWheelTravel / 120);
+        if (notches === 0)
+            return;
+        root.workspaceWheelTravel -= notches * 120;
+        root.workspaceWheelSteps += notches;
+        root.stepWorkspaceByWheel();
+    }
+
+    function stepWorkspaceByWheel() {
+        if (root.workspaceWheelSteps === 0 || root.workspaceSwipe)
+            return;
+        var direction = root.workspaceWheelSteps > 0 ? 1 : -1;
+        root.beginWorkspaceSwipe("wheel", true);
+        var swipe = root.workspaceSwipe;
+        if (!swipe || !(direction > 0 ? swipe.rightNeighbor : swipe.leftNeighbor)) {
+            root.cancelWorkspaceSwipe();
+            return;
+        }
+        root.workspaceWheelSteps -= direction;
+        workspaceSwipeTimeout.stop();
+        root.settleWorkspaceSwipe(direction);
+    }
+
     function onWorkspaceSwipeAnimationFinished() {
         var swipe = root.workspaceSwipe;
         if (!swipe || swipe.phase !== "settling")
@@ -671,7 +729,7 @@ Item {
         swipe.animationDone = true;
         if (swipe.compositorDone) {
             if (swipe.targetWorkspace) {
-                var live = root.activeWorkspaceForSwipe(swipe.monitorScreen);
+                var live = root.activeWorkspaceForSwipe(swipe.monitorScreen, swipe.slot);
                 if (!live || Number(live.id) !== Number(swipe.targetWorkspace.id)) {
                     root.cancelWorkspaceSwipe();
                     return;
@@ -694,7 +752,7 @@ Item {
             root.cancelWorkspaceSwipe();
             return;
         }
-        var live = root.activeWorkspaceForSwipe(swipe.monitorScreen);
+        var live = root.activeWorkspaceForSwipe(swipe.monitorScreen, swipe.slot);
         var liveId = live ? Number(live.id) : 0;
         if (swipe.phase === "tracking" || swipe.targetDir === 0) {
             if (liveId !== swipe.originWorkspaceId)
@@ -737,9 +795,13 @@ Item {
             Qt.callLater(root.focusKeyboardSurface);
         }
         root.unlockWorkspaceSwipeGeometry();
+        if (root.workspaceWheelSteps !== 0)
+            Qt.callLater(root.stepWorkspaceByWheel);
     }
 
     function cancelWorkspaceSwipe() {
+        root.workspaceWheelTravel = 0;
+        root.workspaceWheelSteps = 0;
         if (!root.workspaceSwipe && !workspaceSwipeAnimation.running && root.workspaceSwipeProgress === 0)
             return;
         workspaceSwipeAnimation.stop();
@@ -4573,7 +4635,15 @@ Item {
                     else
                         root.dismiss();
                 }
-                onWheel: function (wheel) { wheel.accepted = true; }
+                onWheel: function (wheel) {
+                    wheel.accepted = true;
+                    var strip = workspaceStripLoader.item;
+                    if (!strip || strip.shownScreenName !== overviewWindow.screenName) // qmllint disable missing-property
+                        return;
+                    var y = workspaceStripLoader.mapFromItem(this, wheel.x, wheel.y).y;
+                    if (y >= 0 && y < workspaceStripLoader.height)
+                        root.wheelWorkspaces(wheel.angleDelta.y || wheel.angleDelta.x, overviewWindow.screenName);
+                }
             }
 
             HoverHandler {
