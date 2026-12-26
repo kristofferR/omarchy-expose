@@ -138,6 +138,11 @@ Item {
             neighborCapture.hasContent = false;
             compare(neighborCapture.hasPicture, true);
             neighborCapture.hasContent = true;
+            // A capture that ends again at once still has its still.
+            neighborCapture.hasContent = false;
+            compare(neighborCapture.hasPicture, true);
+            neighborCapture.hasContent = true;
+            wait(500);
             // A later unrelated capture loss does not bring the stale still back.
             neighborCapture.hasContent = false;
             compare(neighborCapture.hasPicture, false);
@@ -176,6 +181,7 @@ Item {
             // Thumbnail recovering must not blank the card still waiting for its frame.
             thumbCap.hasContent = true;
             compare(cardCap.hasPicture, true);
+            wait(500);
             // Thumbnail itself will not reuse the old still if it drops again.
             thumbCap.hasContent = false;
             compare(thumbCap.hasPicture, false);
