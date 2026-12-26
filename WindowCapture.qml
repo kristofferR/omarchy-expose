@@ -17,6 +17,7 @@ import Quickshell.Wayland
 // hidden window can take seconds to draw at its new size, and a restart before
 // then can sit without a frame, so a new capture or restart that shows nothing
 // within a second is retried too. The waits grow: 0.25, 0.5, 1, 2, 4, then 8 s.
+// While a still stands in, the first retries come sooner.
 ScreencopyView {
     id: capture
 
@@ -33,6 +34,7 @@ ScreencopyView {
         ? capture.keeper.stills[capture.stillKey] || null : null
     property var dismissedStill: null
     onRawStillChanged: {
+        lasted.stop();
         if (!capture.rawStill)
             capture.dismissedStill = null;
         else if (!capture.stillAllowed)
@@ -188,6 +190,15 @@ ScreencopyView {
     }
 
     property int failures: 0
+    // With a still standing in, the window was just moved or its neighbour
+    // closed, so it was most likely caught mid-resize and draws at its new size
+    // within a few frames.
+    property int hurried: 0
+    readonly property bool hurry: capture.still !== null && capture.hurried < 4
+    function awaitContent() {
+        contentCheck.interval = capture.hurry ? 150 + 75 * capture.hurried : 1000;
+        contentCheck.restart();
+    }
 
     captureSource: capture.restarting ? null : capture.source
     paintCursor: false
@@ -195,8 +206,13 @@ ScreencopyView {
     function scheduleRestart() {
         if (capture.failures >= 6 || !capture.source)
             return;
-        restartTimer.interval = 250 * Math.pow(2, capture.failures);
-        capture.failures++;
+        if (capture.hurry) {
+            restartTimer.interval = 30;
+            capture.hurried++;
+        } else {
+            restartTimer.interval = 250 * Math.pow(2, capture.failures);
+            capture.failures++;
+        }
         capture.restarting = true;
         contentCheck.stop();
         restartTimer.restart();
@@ -205,11 +221,13 @@ ScreencopyView {
     onHasContentChanged: {
         if (capture.hasContent) {
             capture.failures = 0;
+            capture.hurried = 0;
             contentCheck.stop();
-            if (capture.rawStill)
-                capture.dismissedStill = capture.rawStill;
-        } else if (!capture.restarting) {
-            capture.scheduleRestart();
+            lasted.restart();
+        } else {
+            lasted.stop();
+            if (!capture.restarting)
+                capture.scheduleRestart();
         }
     }
     // Starts over with every retry, for a window that can be drawn again,
@@ -220,11 +238,22 @@ ScreencopyView {
             capture.scheduleRestart();
     }
 
+    // A capture started mid-resize can show one frame and end again, so the
+    // still is let go only once the picture has lasted.
+    Timer {
+        id: lasted
+        interval: 400
+        onTriggered: {
+            if (capture.hasContent && capture.rawStill)
+                capture.dismissedStill = capture.rawStill;
+        }
+    }
+
     onStopped: capture.scheduleRestart()
     // A capture can start mid-resize, such as when closing a window resizes
     // its neighbour, and never get a first frame.
     Component.onCompleted: {
-        contentCheck.restart();
+        capture.awaitContent();
         capture.countLive(capture.needsDrawing);
     }
     // A window taken away drops its pending retries. One handed back, after a
@@ -234,8 +263,9 @@ ScreencopyView {
         restartTimer.stop();
         capture.restarting = false;
         capture.failures = 0;
+        capture.hurried = 0;
         if (capture.source)
-            contentCheck.restart();
+            capture.awaitContent();
         else
             contentCheck.stop();
     }
@@ -244,7 +274,7 @@ ScreencopyView {
         id: restartTimer
         onTriggered: {
             capture.restarting = false;
-            contentCheck.restart();
+            capture.awaitContent();
         }
     }
 

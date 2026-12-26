@@ -138,9 +138,65 @@ Item {
             neighborCapture.hasContent = false;
             compare(neighborCapture.hasPicture, true);
             neighborCapture.hasContent = true;
+            // A capture that ends again at once still has its still.
+            neighborCapture.hasContent = false;
+            compare(neighborCapture.hasPicture, true);
+            neighborCapture.hasContent = true;
+            wait(500);
             // A later unrelated capture loss does not bring the stale still back.
             neighborCapture.hasContent = false;
             compare(neighborCapture.hasPicture, false);
+        }
+
+        function test_retriesHurryOnlyWhileAStillStandsIn() {
+            // Without a still, the wait is the usual one from the start.
+            var plain = makeCapture({ width: 120, height: 80 });
+            plain.hasContent = true;
+            plain.hasContent = false;
+            compare(plain.restarting, true);
+            compare(plain.hurried, 0);
+            compare(plain.failures, 1);
+
+            var top = makeWindow("fa57", 1, false);
+            var grabbed = null;
+            var cap = makeCapture({
+                stillKey: WindowModel.keyFor(top),
+                width: 400,
+                height: 300,
+                stillSize: Qt.size(400, 300),
+                customGrab: function (cb) { grabbed = cb; return true; }
+            });
+            cap.hasContent = true;
+            root.moveToWorkspace(top, 2, "DP-1");
+            grabbed({ url: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==" });
+            var restarts = [];
+            var began = Date.now();
+            cap.restartingChanged.connect(function () {
+                if (cap.restarting)
+                    restarts.push({ at: Date.now() - began, failures: cap.failures });
+            });
+            cap.hasContent = false;
+            verify(cap.still !== null);
+
+            // Four quick ones, about 1.1 s in all; the usual waits take 1.25 s
+            // for the second alone. They do not use up the usual retries.
+            tryVerify(function () { return restarts.length === 4; }, 2000);
+            verify(restarts[1].at < 600, "second retry after " + restarts[1].at + " ms");
+            verify(restarts[3].at < 1200, "fourth retry after " + restarts[3].at + " ms");
+            compare(restarts[3].failures, 0);
+            compare(cap.hurried, 4);
+
+            // Then the usual second without a frame, and the usual waits.
+            compare(cap.hurry, false);
+            tryVerify(function () { return restarts.length === 5; }, 2000);
+            verify(restarts[4].at - restarts[3].at >= 1000, "fifth retry " + (restarts[4].at - restarts[3].at) + " ms later");
+            compare(cap.hurried, 4);
+            compare(cap.failures, 1);
+
+            // A frame gives the quick ones back.
+            cap.hasContent = true;
+            compare(cap.hurried, 0);
+            compare(cap.failures, 0);
         }
 
         function test_siblingRecoveryKeepsStillForOtherCapture() {
@@ -176,6 +232,7 @@ Item {
             // Thumbnail recovering must not blank the card still waiting for its frame.
             thumbCap.hasContent = true;
             compare(cardCap.hasPicture, true);
+            wait(500);
             // Thumbnail itself will not reuse the old still if it drops again.
             thumbCap.hasContent = false;
             compare(thumbCap.hasPicture, false);
