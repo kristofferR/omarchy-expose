@@ -298,7 +298,7 @@ Item {
                                         stillAllowed: !WindowModel.isOffScreen(thumbWindow.modelData, strip.controller.monitorPlaces)
                                         stillSize: Qt.size(Math.round(thumbWindow.width * 2), Math.round(thumbWindow.height * 2))
                                         source: strip.controller.captureSourceFor(thumbWindow.modelData)
-                                        live: strip.controller.livePreviews && strip.controller.opened
+                                        liveWanted: strip.controller.livePreviews && strip.controller.opened
                                     }
                                 }
 

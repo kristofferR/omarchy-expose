@@ -640,7 +640,7 @@ Ui.BorderSurface {
                         stillSize: Qt.size(Math.round(previewFrame.width), Math.round(previewFrame.height))
                         anchors.fill: parent
                         source: card.controller.captureSourceFor(card.modelData)
-                        live: card.controller.livePreviews && card.controller.surfaceMounted && (card.inLayout || card.swipeVisible) && !card.closingDead
+                        liveWanted: card.controller.livePreviews && card.controller.surfaceMounted && (card.inLayout || card.swipeVisible) && !card.closingDead
                             && (card.controller.opened || (card.controller.glideMotion && card.glideStart !== null))
                     }
 

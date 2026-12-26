@@ -1,6 +1,6 @@
 #!/bin/bash
-# Exercise the preview still lifecycle with the actual code from Overview.qml
-# and WindowCapture.qml against a stand-in ScreencopyView.
+# Exercise the preview still lifecycle and the preview heartbeat with the actual
+# code from Overview.qml and WindowCapture.qml against a stand-in ScreencopyView.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 test_dir=$(mktemp -d)
@@ -34,7 +34,7 @@ sed \
   -e '/^    captureSource:/d' \
   -e '/^    paintCursor:/d' \
   -e '/^    onStopped:/d' \
-  -e '/^    required property var source$/a\    property bool hasContent: true\n    property var customGrab: null\n    function grabToImage(cb, size) {\n        if (typeof customGrab === "function") return customGrab(cb, size);\n        return false;\n    }' \
+  -e '/^    required property var source$/a\    property bool hasContent: true\n    property bool live\n    property size sourceSize: Qt.size(800, 600)\n    property int framesAsked: 0\n    function captureFrame() { framesAsked++; }\n    property var customGrab: null\n    function grabToImage(cb, size) {\n        if (typeof customGrab === "function") return customGrab(cb, size);\n        return false;\n    }' \
   WindowCapture.qml > "$test_dir/MockCapture.qml"
 
 cp WindowModel.js "$test_dir/"
@@ -52,4 +52,9 @@ while IFS= read -r line; do
   fi
 done < tests/runtime/stills.qml > "$test_dir/tst_stills.qml"
 
-QT_QPA_PLATFORM=offscreen timeout 15s /usr/lib/qt6/bin/qmltestrunner -input "$test_dir/tst_stills.qml"
+: > "$test_dir/overview.qml"
+extract "the preview beat" '/^    readonly property bool previewsAnimating: /,/^    }$/p'
+sed -e "/^\/\/ OVERVIEW CODE\$/{r $test_dir/overview.qml" -e 'd}' \
+  tests/runtime/preview-heartbeat.qml > "$test_dir/tst_preview_heartbeat.qml"
+
+QT_QPA_PLATFORM=offscreen timeout 30s /usr/lib/qt6/bin/qmltestrunner -input "$test_dir"

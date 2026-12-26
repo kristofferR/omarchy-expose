@@ -2785,6 +2785,32 @@ Item {
     property int stillSession: 0
     signal stillsNeeded(var batch)
 
+    // The shared beat every WindowCapture checks its window for motion on. It
+    // rests while the overview animates: every capture is live then, and a grab
+    // could cost the animation a frame. Idle windows are sampled every fourth
+    // beat. Hyprland ends a capture session after 500 ms without a frame, and
+    // announces each end and start, so that must stay well below 500 ms.
+    readonly property bool previewsAnimating: !root.motionSettled || root.workspaceSwipe !== null
+    property int liveCaptures: 0
+    signal previewBeat(int beat)
+    // Set by a capture that asked for a frame on this beat; every display then
+    // draws once, since a capture is answered when its window's display commits
+    // and a window on a hidden workspace never causes that itself.
+    property bool captureAsked: false
+    signal captureDrawNeeded()
+    Timer {
+        property int beat: 0
+        interval: 100
+        repeat: true
+        running: root.livePreviews && root.opened && root.surfaceMounted && !root.previewsAnimating
+        onTriggered: {
+            root.captureAsked = false;
+            root.previewBeat(++beat);
+            if (root.captureAsked)
+                root.captureDrawNeeded();
+        }
+    }
+
     function clearStills() {
         root.stillSession++;
         stillsExpiry.stop();
@@ -4446,6 +4472,25 @@ Item {
                 opacity: root.effectiveBackgroundDim / 100 * root.glideCover * root.glideBackdrop
             }
 
+            // Draws for the captures (see captureAsked): once when one asks, and
+            // at least every 40 ms while any is live.
+            function drawForCaptures() {
+                if (surfaceWindowProbe.Window.window)
+                    surfaceWindowProbe.Window.window.update();
+            }
+            Timer {
+                id: previewWatchdog
+                interval: 40
+                repeat: true
+                running: overviewWindow.surfaceActive && root.liveCaptures > 0
+                onTriggered: overviewWindow.drawForCaptures()
+            }
+            Connections {
+                target: root
+                enabled: overviewWindow.surfaceActive
+                function onCaptureDrawNeeded() { overviewWindow.drawForCaptures(); }
+            }
+
             // Losing the keyboard means Hyprland has already handed focus back,
             // so the chosen window's focus can be dispatched without waiting for
             // the closing animation. Also tracks when the first fullscreen frame
@@ -4479,6 +4524,8 @@ Item {
                         DisplayModel.recordFrameSynchronized(overviewWindow.pointerPickTracker);
                     }
                     function onFrameSwapped() {
+                        if (previewWatchdog.running)
+                            previewWatchdog.restart();
                         if (overviewWindow.shaderWarmupSynced && !overviewWindow.shaderWarmupDone) {
                             overviewWindow.shaderWarmupArmed = false;
                             overviewWindow.shaderWarmupSynced = false;

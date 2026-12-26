@@ -1,9 +1,15 @@
 import QtQuick
 import Quickshell.Wayland
 
-// A window capture. It takes one frame when it starts and, while `live` is
-// set, another each time it is drawn; without `live` it stays a still of that
-// first frame.
+// A window capture. It takes one frame when it starts and, while `liveWanted`
+// is set, keeps up with the window; without it, it stays a still of that first
+// frame.
+//
+// A live ScreencopyView redraws the overview at the display's full rate even
+// when its window never changes: Hyprland answers a capture on any commit, and
+// each answer draws the next one. So only a window that is moving is live. Each
+// capture finds that out from its own pixels, on the shared Overview.previewBeat,
+// and an idle one takes a single frame every fourth beat instead.
 //
 // It starts again when Hyprland ends it. That happens when the window moves to
 // another workspace, or is resized while hidden. Quickshell then drops the
@@ -64,6 +70,7 @@ ScreencopyView {
     Connections {
         target: capture.keeper
         ignoreUnknownSignals: true
+        function onPreviewBeat(beat) { capture.sample(beat); }
         function onStillsNeeded(batch) {
             var keeper = capture.keeper;
             var key = capture.stillKey;
@@ -83,6 +90,103 @@ ScreencopyView {
                 batch.pending--;
         }
     }
+
+    property bool liveWanted: false
+    // Starts out moving, so a video that already plays is smooth from the start.
+    property bool moving: true
+    property var lastGrab: null
+    // Grabs in a row that differed from the one before.
+    property int changes: 0
+    // Grabs that did not, since the window last moved.
+    property int misses: 0
+    // No grab before this beat; infinite while one is under way.
+    property real nextBeat: 0
+    // Grabs from an earlier epoch show another window or size.
+    property int epoch: 0
+    live: capture.liveWanted && (capture.moving || !capture.keeper || capture.keeper.previewsAnimating)
+
+    function wake() {
+        capture.epoch++;
+        capture.moving = true;
+        capture.lastGrab = null;
+        capture.changes = 0;
+        capture.misses = 0;
+        capture.nextBeat = 0;
+    }
+    onLiveWantedChanged: capture.wake()
+    // Quickshell clears the size when a capture ends or changes window, so
+    // this covers those as well as a resize.
+    onSourceSizeChanged: capture.wake()
+
+    function sample(beat) {
+        if (!capture.liveWanted || !capture.hasContent || !capture.visible)
+            return;
+        var due = beat >= capture.nextBeat;
+        // Idle windows are captured every fourth beat even when a grab is late.
+        // The frame arrives after this beat's grab, so the next one shows it.
+        if (!capture.moving && (due || beat % 4 === 0)) {
+            capture.captureFrame();
+            capture.keeper.captureAsked = true;
+        }
+        if (!due)
+            return;
+        var epoch = capture.epoch;
+        capture.nextBeat = Infinity;
+        var started = capture.grabToImage(function (result) {
+            if (capture && capture.epoch === epoch)
+                capture.compareGrab(result, beat);
+        }, Qt.size(128, 72));
+        if (!started)
+            capture.nextBeat = beat + 4;
+    }
+
+    // Grabs block on the GPU, so a moving window gets few of them.
+    function compareGrab(result, beat) {
+        var first = capture.lastGrab === null;
+        var changed = !first && capture.lastGrab.image !== result.image;
+        capture.lastGrab = result;
+        capture.changes = changed ? capture.changes + 1 : 0;
+        if (capture.moving) {
+            // Any slower, and two blinks of a cursor could look like motion.
+            capture.nextBeat = beat + 1;
+            if (capture.changes >= 2) {
+                capture.rest(beat);
+            } else if (!first && !changed && ++capture.misses >= 15) {
+                capture.moving = false;
+                capture.misses = 0;
+            }
+        } else if (capture.changes >= 4) {
+            // Fewer would let a blinking cursor through.
+            capture.moving = true;
+            capture.rest(beat);
+        } else {
+            // Idle windows share every fourth beat, so they share one redraw.
+            capture.nextBeat = changed ? beat + 1 : beat - beat % 4 + 4;
+        }
+    }
+
+    // Moving for certain; looks again in two seconds.
+    function rest(beat) {
+        capture.lastGrab = null;
+        capture.changes = 0;
+        capture.misses = 0;
+        capture.nextBeat = beat + 20;
+    }
+
+    // Counted by the overview, which keeps drawing while any capture is live.
+    // One that has run out of retries needs no drawing.
+    readonly property bool needsDrawing: capture.live
+        && (capture.hasContent || restartTimer.running || contentCheck.running)
+    property bool liveCounted: false
+    onNeedsDrawingChanged: capture.countLive(capture.needsDrawing)
+    Component.onDestruction: capture.countLive(false)
+    function countLive(live) {
+        if (!capture.keeper || live === capture.liveCounted)
+            return;
+        capture.liveCounted = live;
+        capture.keeper.liveCaptures += live ? 1 : -1;
+    }
+
     property int failures: 0
 
     captureSource: capture.restarting ? null : capture.source
@@ -119,7 +223,10 @@ ScreencopyView {
     onStopped: capture.scheduleRestart()
     // A capture can start mid-resize, such as when closing a window resizes
     // its neighbour, and never get a first frame.
-    Component.onCompleted: contentCheck.restart()
+    Component.onCompleted: {
+        contentCheck.restart();
+        capture.countLive(capture.needsDrawing);
+    }
     // A window taken away drops its pending retries. One handed back, after a
     // display reconnects or a window refuses to close, starts over with every
     // retry.
