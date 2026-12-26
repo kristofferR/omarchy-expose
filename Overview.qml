@@ -2620,7 +2620,7 @@ Item {
         onFileChanged: Qt.callLater(workspaceBlocksFile.reload)
     }
 
-    // Lua command that focuses a monitor (when needed) and switches it to a
+    // Lua statements that focus a monitor (when needed) and switch it to a
     // numbered workspace. Shared by workspace-strip dismissal and in-overview
     // workspace swiping.
     function focusWorkspaceLua(workspaceId, screenName) {
@@ -2630,11 +2630,29 @@ Item {
         if (monitor)
             show = "local m = hl.get_monitor('" + monitor + "'); if m and not m.focused then "
                 + "hl.dispatch(hl.dsp.focus({ monitor = '" + monitor + "' })) end; " + show;
-        return "(function() " + show + " end)";
+        return show;
+    }
+
+    // Lua function that runs `lua` once no display's overview holds the
+    // keyboard. They all hold it while open and each lets go with its own next
+    // frame, so a slower display is later than the one that had the focus.
+    // Until the last has, Hyprland changes workspace but refuses to focus a
+    // window, which leaves a hidden group member hidden and a special workspace
+    // over the window chosen under it. After 200 ms it runs regardless. More
+    // displays holding the keyboard than before means the overview was opened
+    // again, which cancels it.
+    function afterKeyboardReleaseLua(lua) {
+        return "(function() local tries, before = 40, math.huge; local function run() local held = 0;"
+            + " for _, l in ipairs(hl.get_layers({ namespace = 'expose-window-overview-surface' })) do"
+            + " if l.mapped and l.keyboard_interactivity == 1 then held = held + 1 end end;"
+            + " if held > before then return end; before = held;"
+            + " if held > 0 and tries > 0 then"
+            + " tries = tries - 1; hl.timer(run, { timeout = 5, type = 'oneshot' }); return end; "
+            + lua + " end; run() end)";
     }
 
     function dispatchWorkspaceSwipeSwitch(workspaceId, screenName) {
-        Hyprland.dispatch(root.focusWorkspaceLua(workspaceId, screenName));
+        Hyprland.dispatch("(function() " + root.focusWorkspaceLua(workspaceId, screenName) + " end)");
     }
 
     // Runs once a surface has lost the keyboard, or once the surfaces are gone
@@ -2645,7 +2663,7 @@ Item {
         root.pendingWorkspace = null;
         if (workspace) {
             root.pendingActivation = null;
-            Hyprland.dispatch(root.focusWorkspaceLua(workspace.id, workspace.screen));
+            Hyprland.dispatch(root.afterKeyboardReleaseLua(root.focusWorkspaceLua(workspace.id, workspace.screen)));
             return;
         }
         var top = root.pendingActivation;
@@ -2714,7 +2732,7 @@ Item {
                 + "; hl.dispatch(hl.dsp.cursor.move({ x = p.x, y = p.y }))";
         if (root.awaitingFloatingActivation)
             focus += "; hl.dispatch(hl.dsp.event('expose.window-overview:activation-ready:" + root.floatingActivationSequence + "'))";
-        Hyprland.dispatch("(function() " + focus + " end)");
+        Hyprland.dispatch(root.afterKeyboardReleaseLua(focus));
     }
 
     // Keep every restore target when rapid activations restart the delay.
