@@ -144,12 +144,24 @@ function actionFor(slot, stored, fallback, defined) {
     return home && omarchyDefines(slot, defined) ? home : fallback;
 }
 
+// Whether swipes page workspaces inside the overview: as stored, or else only
+// where Exposé already handles the swipe. Omarchy's own swipe at home does not
+// count: wrapping it would also remove a gesture the user's config put there.
+function swipesInOverview(stored, pause, actions) {
+    if (stored !== undefined)
+        return stored === true;
+    return pause || slots.filter(isSideSlot).some(function (slot) {
+        return actions[slot] === "workspaces"
+            || (actions[slot] === "omarchy-switch-workspace" && omarchyHomes[actions[slot]] !== slot);
+    });
+}
+
 // One trackpad-gestures argument for a slot with an action:
 // "<slot>:<fingers>:<direction>:<mode>", and ":take" when Omarchy's gesture
 // there has to make way, which it does for anything but its own. The mode is
 // "omarchy-<slot>" for an Omarchy action placed away from home, and "probe"
-// for one at home, where Omarchy's own runs, unless `pause` or `overviewSwipe`
-// moves it aside to wrap it.
+// for one at home, where Omarchy's own runs, unless `pause` or `overviewSwipe`,
+// both chosen by the user, moves it aside to wrap it.
 function helperArgumentFor(slot, action, mode, defined, pause, overviewSwipe) {
     var home = omarchyActionAt(slot);
     var theirs = home !== "" && omarchyDefines(slot, defined);

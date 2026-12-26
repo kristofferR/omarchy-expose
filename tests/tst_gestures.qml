@@ -92,6 +92,20 @@ TestCase {
         compare(Gestures.helperArgumentFor("4-pinch", "off", "on", omarchy, false), "4-pinch:4:pinchout:probe");
     }
 
+    // Left alone, the swipe inside the overview is on only where Exposé has the
+    // swipe already. Omarchy's own at home may be the user's gesture instead.
+    function test_swipeInOverviewIsOnByDefaultOnlyWhereManaged() {
+        var home = { "3-side": "omarchy-switch-workspace", "4-side": "omarchy-move-window" };
+        compare(Gestures.swipesInOverview(undefined, false, home), false);
+        compare(Gestures.swipesInOverview(undefined, false, { "3-side": "off", "4-side": "off" }), false);
+        compare(Gestures.swipesInOverview(undefined, true, home), true);
+        compare(Gestures.swipesInOverview(undefined, false, { "3-side": "workspaces", "4-side": "omarchy-move-window" }), true);
+        compare(Gestures.swipesInOverview(undefined, false, { "3-side": "omarchy-switch-workspace", "4-side": "workspaces" }), true);
+        compare(Gestures.swipesInOverview(undefined, false, { "3-side": "off", "4-side": "omarchy-switch-workspace" }), true);
+        compare(Gestures.swipesInOverview(false, true, home), false);
+        compare(Gestures.swipesInOverview(true, false, home), true);
+    }
+
     function test_actionsFitTheirRow() {
         verify(Gestures.fitsSlot("4-up", "omarchy-console"));
         verify(Gestures.fitsSlot("3-pinch", "omarchy-fullscreen"));
