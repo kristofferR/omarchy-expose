@@ -66,28 +66,30 @@ for spec in "$@"; do
   fi
 done
 
-# Exposé's own gestures go first, so that Omarchy's can come back.
-for spec in "${specs[@]}"; do
-  IFS=: read -r slot fingers direction mode _ <<<"$spec"
-  [[ $direction == side ]] || run_gesture "$slot" "$fingers" "$direction" off >/dev/null
-done
-run_omarchy "'begin'" >/dev/null
+reload_gestures() {
+  timeout --signal=TERM --kill-after=1 2 hyprctl reload >/dev/null
+}
 
-declare -A took=() took_way=()
-for spec in "${specs[@]}"; do
-  IFS=: read -r slot fingers direction mode taking <<<"$spec"
-  [[ -n $taking ]] || continue
-  if [[ $direction == side ]]; then
-    for way in left right; do
-      take "$fingers" "$way" && took[$slot]=1 && took_way[$fingers-$way]=1
-    done
-  else
-    take "$fingers" "$direction" && took[$slot]=1
+failed() {
+  local spec slot
+  for spec in "${specs[@]}"; do
+    slot=${spec%%:*}
+    echo "$slot failed"
+  done
+  exit 1
+}
+
+# A live upgrade from the untracked helper needs one config reload: Hyprland
+# has no gesture-list API from which we could recover its old registrations.
+# A fresh start or a normal config reload already has an empty gesture table.
+if ! output=$(run_gesture "" 0 "" prepare); then
+  if [[ $output != *"Exposé gesture ownership requires reload"* ]]; then
+    failed
   fi
-done
+  reload_gestures && run_gesture "" 0 "" prepare >/dev/null || failed
+fi
 
-# Prints on, taken, or failed for a run, and undoes the record of a placement
-# Hyprland refused.
+# Reports the result of a placement and undoes the record Hyprland refused.
 placed() {
   local output
   if output=$(run_omarchy "'place', $1, '$2', '$3', $4, $5"); then
@@ -98,56 +100,98 @@ placed() {
   return 2
 }
 
-for spec in "${specs[@]}"; do
-  IFS=: read -r slot fingers direction mode _ <<<"$spec"
-  if [[ $mode == omarchy-* ]]; then
-    from=${mode#omarchy-}
-    paused=false
-    can_page=false
-    ((pause)) && [[ $from == 3-side ]] && paused=true
-    ((paging)) && [[ $from == 3-side ]] && can_page=true
-    state=on
+configure() {
+  local -a lines=()
+  local -A took=() took_way=()
+  local spec slot fingers direction mode taking way from paused can_page state output
+
+  # Exposé's own gestures go first, so that Omarchy's can come back.
+  for spec in "${specs[@]}"; do
+    IFS=: read -r slot fingers direction mode _ <<<"$spec"
+    if [[ $direction != side ]]; then
+      run_gesture "$slot" "$fingers" "$direction" off >/dev/null || return 1
+    fi
+  done
+  run_omarchy "'begin'" >/dev/null
+
+  for spec in "${specs[@]}"; do
+    IFS=: read -r slot fingers direction mode taking <<<"$spec"
+    [[ -n $taking ]] || continue
     if [[ $direction == side ]]; then
       for way in left right; do
-        # Back at home, only what was there to take: one the config removed
-        # stays removed.
-        [[ $from == "$slot" && -z ${took_way[$fingers-$way]:-} ]] && continue
-        placed "$fingers" "$way" "${from%-side}-$way" "$paused" "$can_page"
-        case $? in 1) state=taken ;; 2) [[ $state == on ]] && state=failed ;; esac
+        take "$fingers" "$way" && took[$slot]=1 && took_way[$fingers-$way]=1
       done
     else
-      placed "$fingers" "$direction" "$from" "$paused" "$can_page"
-      case $? in 1) state=taken ;; 2) state=failed ;; esac
+      take "$fingers" "$direction" && took[$slot]=1
     fi
-  elif [[ $direction == side && $mode == on ]]; then
-    if output=$(run_omarchy "'swipe', $fingers, $percent / 100"); then
+  done
+
+  for spec in "${specs[@]}"; do
+    IFS=: read -r slot fingers direction mode _ <<<"$spec"
+    if [[ $mode == omarchy-* ]]; then
+      from=${mode#omarchy-}
+      paused=false
+      can_page=false
+      ((pause)) && [[ $from == 3-side ]] && paused=true
+      ((paging)) && [[ $from == 3-side ]] && can_page=true
       state=on
-    elif [[ $output == *"overshadowed by a previous gesture"* ]]; then
-      run_omarchy "'refused', $fingers" >/dev/null
-      state=taken
-    else
-      state=failed
-    fi
-  else
-    # Something on a swipe to the left stands for both ways.
-    [[ $direction == side ]] && direction=left
-    if output=$(run_gesture "$slot" "$fingers" "$direction" "$mode"); then
-      if ! run_gesture "$slot" "$fingers" "$direction" mark >/dev/null; then
-        state=failed
-      elif [[ $mode == probe ]]; then
-        if run_gesture "$slot" "$fingers" "$direction" off >/dev/null; then
-          state=free
-        else
-          state=failed
-        fi
+      if [[ $direction == side ]]; then
+        for way in left right; do
+          # Back at home, only what was there to take: one the config removed
+          # stays removed.
+          [[ $from == "$slot" && -z ${took_way[$fingers-$way]:-} ]] && continue
+          placed "$fingers" "$way" "${from%-side}-$way" "$paused" "$can_page"
+          case $? in 1) state=taken ;; 2) [[ $state == on ]] && state=failed ;; esac
+        done
       else
-        state=on
+        placed "$fingers" "$direction" "$from" "$paused" "$can_page"
+        case $? in 1) state=taken ;; 2) state=failed ;; esac
       fi
-    elif [[ $output == *"overshadowed by a previous gesture"* ]]; then
-      state=taken
+    elif [[ $direction == side && $mode == on ]]; then
+      if output=$(run_omarchy "'swipe', $fingers, $percent / 100"); then
+        state=on
+      elif [[ $output == *"overshadowed by a previous gesture"* ]]; then
+        run_omarchy "'refused', $fingers" >/dev/null
+        state=taken
+      else
+        state=failed
+      fi
     else
-      state=failed
+      # Something on a swipe to the left stands for both ways.
+      [[ $direction == side ]] && direction=left
+      if output=$(run_gesture "$slot" "$fingers" "$direction" "$mode"); then
+        if ! run_gesture "$slot" "$fingers" "$direction" mark >/dev/null; then
+          return 1
+        elif [[ $mode == probe ]]; then
+          if run_gesture "$slot" "$fingers" "$direction" off >/dev/null; then
+            state=free
+          else
+            return 1
+          fi
+        else
+          state=on
+        fi
+      elif [[ $output == *"overshadowed by a previous gesture"* ]]; then
+        run_gesture "$slot" "$fingers" "$direction" forget >/dev/null || return 1
+        state=taken
+      else
+        # A lost IPC response may still have registered a gesture.
+        return 1
+      fi
     fi
-  fi
-  echo "$slot $state${took[$slot]:+ omarchy}"
-done
+    lines+=("$slot $state${took[$slot]:+ omarchy}")
+  done
+  if ((${#lines[@]})); then printf '%s\n' "${lines[@]}"; fi
+  return 0
+}
+
+# Do not publish partial results: reloading clears earlier registrations too.
+# If confirmation/cleanup failed, reset the uncertain state and rebuild once.
+# A second failure clears any successful probes before reporting failure.
+configure && exit 0
+reload_gestures || failed
+if run_gesture "" 0 "" prepare >/dev/null && configure; then
+  exit 0
+fi
+reload_gestures
+failed

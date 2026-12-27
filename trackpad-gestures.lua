@@ -6,7 +6,9 @@
 --                                                    every movement as well
 --   dofile(path)(slot, fingers, direction, "off")    removes an owned gesture
 --   dofile(path)(slot, fingers, direction, "mark")   records a successful registration
+--   dofile(path)(slot, fingers, direction, "forget") clears a refused registration
 --   dofile(path)(slot, fingers, direction, "probe")  registers for an availability check
+--   dofile(path)("", 0, "", "prepare")              checks ownership before a run
 --
 -- Hyprland refuses a gesture that one of the user's config or Omarchy's comes
 -- before, and reports that only to hyprctl, so the user's always win. The odd
@@ -48,9 +50,26 @@ end
 
 return function(slot, fingers, direction, mode)
   -- Hyprland resets Lua globals together with its gesture table on reload.
-  -- A registration is owned only after hyprctl confirms it succeeded.
+  -- It cannot list gestures or return registration errors to Lua. An older
+  -- helper's registrations, or an unconfirmed registration, therefore need
+  -- a reload before we can safely replace them. Never guess who owns a slot.
+  if mode == "prepare" then
+    local owned = expose_trackpad_gestures
+    if not owned and expose_gestures then
+      error("Exposé gesture ownership requires reload", 0)
+    end
+    for _, confirmed in pairs(owned or {}) do
+      if not confirmed then error("Exposé gesture ownership requires reload", 0) end
+    end
+    expose_trackpad_gestures = owned or {}
+    return
+  end
   expose_trackpad_gestures = expose_trackpad_gestures or {}
   local owned = expose_trackpad_gestures
+  if mode == "forget" then
+    if owned[slot] == false then owned[slot] = nil end
+    return
+  end
   if mode == "mark" then
     if owned[slot] == false then owned[slot] = true end
     return

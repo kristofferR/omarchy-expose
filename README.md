@@ -132,6 +132,8 @@ Under **Settings → Corners & gestures**, a grid gives swipe up, swipe down, pi
 
 Exposé registers its gestures with Hyprland itself, and again after every `hyprctl reload`, so `input.lua` needs nothing for them.
 
+Upgrading from an older version that did not track its gesture registrations reloads Hyprland's configuration once, then rebuilds the selected gestures. If Hyprland loses a registration confirmation, Exposé also reloads and retries once rather than risking removal of another app's gesture. Normal settings changes and gestures marked **In use** do not need a reload. A reload reapplies your saved Hyprland configuration, including any changes made outside Exposé.
+
 ### Omarchy's default gestures
 
 Omarchy has gestures of its own, and the grid shows them, starred, where Omarchy puts them:
