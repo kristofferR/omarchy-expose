@@ -16,7 +16,7 @@ cat > "$fixture/hyprctl" <<'SH'
 set -euo pipefail
 printf '%s\n%s\n' "$1" "${2:-}" > "$EXPOSE_TEST_IPC/request"
 IFS=$'\t' read -r status message < "$EXPOSE_TEST_IPC/response"
-printf '%s\n' "$message"
+printf '%b\n' "$message"
 exit "$status"
 SH
 chmod +x "$fixture/hyprctl"
@@ -77,5 +77,40 @@ for _ in 1 2; do
   expect "$(./trackpad-gestures 4-up:4:up:on)" '4-up taken' 'user registration wins even at Exposé scale'
 done
 check_snapshot 'reloads=0 up=fullscreen down=unmatched' 'refused registrations neither remove the user gesture nor cause reloads'
+
+# Run Overview's actual event handler and Process lifecycle with the real
+# helper, not just one subprocess: recovery must also be bounded across exits.
+kill "$worker"
+wait "$worker" 2>/dev/null || true
+mkfifo "$fixture/events"
+lua tests/check-gestures.lua --ipc-model "$fixture" --events &
+worker=$!
+export EXPOSE_TEST_PLUGIN_DIR="$PWD"
+{
+  sed -n '/^    function handleGestureConfigEvent(/,/^    }$/p' Overview.qml
+  sed -n '/^    function syncGestures(/,/^    }$/p' Overview.qml
+  awk '
+    /^    Process \{$/ { block = ""; inside = 1; found = 0 }
+    inside { block = block $0 "\n"; if ($0 == "        id: gestureSync") found = 1 }
+    inside && /^    }$/ { if (found) printf "%s", block; inside = 0 }
+  ' Overview.qml
+} > "$fixture/lifecycle.qml"
+while IFS= read -r line; do
+  if [[ $line == '// GESTURE SYNC LIFECYCLE' ]]; then
+    cat "$fixture/lifecycle.qml"
+  else
+    printf '%s\n' "$line"
+  fi
+done < tests/runtime/gesture-sync.qml > "$fixture/shell.qml"
+cp Gestures.js "$fixture/"
+QT_QPA_PLATFORM=offscreen timeout 20s quickshell --no-color -p "$fixture/shell.qml" > "$fixture/output" 2>&1 || {
+  cat "$fixture/output"
+  exit 1
+}
+cat "$fixture/output"
+grep -q 'PASS: bounded gesture recovery across subprocesses' "$fixture/output"
+if grep -Eq 'FAIL:|TypeError|ReferenceError|Unable to assign|Binding loop|Failed to load configuration' "$fixture/output"; then
+  exit 1
+fi
 
 echo 'trackpad recovery: all checks passed'

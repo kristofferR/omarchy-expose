@@ -139,11 +139,25 @@ end
 if arg[1] == "--ipc-model" then
   local directory = assert(arg[2])
   local state, reloads, fault, reload_failed
+  local events
+  local function emit(name, data)
+    if arg[3] ~= "--events" then return end
+    events = events or assert(io.open(directory .. "/events", "w"))
+    events:write(name .. "|" .. (data or "") .. "\n")
+    events:flush()
+  end
   local function reset()
     state = hyprland()
     _G.hl = state.hl
     _G.expose_trackpad_gestures, _G.expose_gestures = nil, nil
     _G.__omarchy_expose_set_open = nil
+  end
+  local function reload()
+    if reload_failed then return "compositor unavailable" end
+    reloads = reloads + 1
+    reset()
+    emit("configreloaded")
+    return "ok"
   end
   reset()
   reloads = 0
@@ -172,12 +186,22 @@ if arg[1] == "--ipc-model" then
         fault = argument
       end
     elseif command == "reload" then
-      if reload_failed then
-        status, message = 1, "compositor unavailable"
-      else
-        reloads = reloads + 1
-        reset()
+      message = reload()
+      if message ~= "ok" then status = 1 end
+    elseif command == "--batch" then
+      local replies = {}
+      for raw in argument:gmatch("[^;]+") do
+        local entry = raw:match("^%s*(.-)%s*$")
+        if entry == "reload" then
+          replies[#replies + 1] = reload()
+        else
+          local payload = assert(entry:match("^dispatch event (.+)$"), "unexpected batch command")
+          emit("custom", payload)
+          replies[#replies + 1] = "ok"
+        end
       end
+      -- hyprctl's batch transport succeeds even if an individual command fails.
+      message = table.concat(replies, "\\n")
     elseif command == "eval" then
       local mark = argument:find("'4-down'", 1, true) and argument:find("'mark'", 1, true)
       local fail = mark and fault

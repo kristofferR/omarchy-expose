@@ -67,7 +67,21 @@ for spec in "$@"; do
 done
 
 reload_gestures() {
-  timeout --signal=TERM --kill-after=1 2 hyprctl reload >/dev/null
+  local output line replies=0
+  # One compositor batch brackets the configreloaded event on socket2. The
+  # resident shell must not queue a fresh helper for our own recovery reload.
+  # Batch executes the end marker even when reload is refused.
+  output=$(timeout --signal=TERM --kill-after=1 2 hyprctl --batch \
+    "dispatch event expose.window-overview:gesture-reload:begin; reload; dispatch event expose.window-overview:gesture-reload:end") || return 1
+  while IFS= read -r line; do
+    [[ -z $line ]] && continue
+    if [[ $line != ok ]]; then
+      printf '%s\n' "$line" >&2
+      return 1
+    fi
+    ((replies+=1))
+  done <<<"$output"
+  ((replies == 3))
 }
 
 failed() {
