@@ -150,7 +150,9 @@ local function sync(state, slots, options)
 
   for _, slot in ipairs(slots) do
     local name, fingers, direction = table.unpack(slot)
-    if direction ~= "side" then evaluated(state, function() gestures(name, fingers, direction, "off") end) end
+    if direction ~= "side" then
+      expect(evaluated(state, function() gestures(name, fingers, direction, "off") end), "ok", "removing only owned gestures")
+    end
   end
   state.dispatched = {}
   expect(evaluated(state, function() omarchy("begin") end), "ok", "putting back what the last run took")
@@ -198,7 +200,14 @@ local function sync(state, slots, options)
       if status == "taken" then omarchy("refused", fingers) end
       status = status == "ok" and "on" or status
     else
-      status = evaluated(state, function() gestures(name, fingers, direction == "side" and "left" or direction, mode) end)
+      local way = direction == "side" and "left" or direction
+      status = evaluated(state, function() gestures(name, fingers, way, mode) end)
+      if status == "ok" then
+        gestures(name, fingers, way, "mark")
+        if mode == "probe" then
+          expect(evaluated(state, function() gestures(name, fingers, way, "off") end), "ok", "removing successful probe")
+        end
+      end
       status = status == "ok" and (mode == "probe" and "free" or "on") or status
     end
     printed[name] = status .. (took[name] and " omarchy" or "")
@@ -230,6 +239,7 @@ local function scenario(with_omarchy, check, open_layers, open_surfaces)
   local state = hyprland(open_layers, open_surfaces)
   local omarchy = {}
   _G.hl = state.hl
+  _G.expose_trackpad_gestures = nil
   _G.expose_gestures, _G.expose_legacy_workspace_gesture, _G.__omarchy_expose_set_open = nil, nil, nil
   package.loaded["default.hypr.gestures"] = nil
   if with_omarchy then
@@ -249,8 +259,13 @@ end
 -- is removed first, then registered ("on") or only checked ("probe").
 local function gesture(state, slot, fingers, direction, mode)
   local helper = dofile(root .. "/trackpad-gestures.lua")
-  evaluated(state, function() helper(slot, fingers, direction, "off") end)
-  if evaluated(state, function() helper(slot, fingers, direction, mode) end) == "taken" then return "taken" end
+  expect(evaluated(state, function() helper(slot, fingers, direction, "off") end), "ok", "removing only owned gestures")
+  local status = evaluated(state, function() helper(slot, fingers, direction, mode) end)
+  if status ~= "ok" then return status end
+  helper(slot, fingers, direction, "mark")
+  if mode == "probe" then
+    expect(evaluated(state, function() helper(slot, fingers, direction, "off") end), "ok", "removing successful probe")
+  end
   return mode == "probe" and "free" or "on"
 end
 
@@ -731,5 +746,14 @@ if file then
       }, " | "), "upgraded live Lua state emits paging events without reload")
   end, 0, 1)
 end
+
+scenario(false, function(state)
+  local choice = { { "4-up", 4, "up", "on" } }
+  expect(sync(state, choice)["4-up"], "on", "registered before reload")
+  state.gestures = {}
+  _G.expose_trackpad_gestures = nil
+  expect(sync(state, choice)["4-up"], "on", "registered after reload")
+  expect(state.swipe(4, "up"), "event expose.window-overview:gesture:4-up", "gesture after reload")
+end)
 
 print("gesture check: all checks passed")

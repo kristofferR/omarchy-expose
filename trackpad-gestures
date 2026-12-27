@@ -132,7 +132,17 @@ for spec in "${specs[@]}"; do
     # Something on a swipe to the left stands for both ways.
     [[ $direction == side ]] && direction=left
     if output=$(run_gesture "$slot" "$fingers" "$direction" "$mode"); then
-      [[ $mode == probe ]] && state=free || state=on
+      if ! run_gesture "$slot" "$fingers" "$direction" mark >/dev/null; then
+        state=failed
+      elif [[ $mode == probe ]]; then
+        if run_gesture "$slot" "$fingers" "$direction" off >/dev/null; then
+          state=free
+        else
+          state=failed
+        fi
+      else
+        state=on
+      fi
     elif [[ $output == *"overshadowed by a previous gesture"* ]]; then
       state=taken
     else
