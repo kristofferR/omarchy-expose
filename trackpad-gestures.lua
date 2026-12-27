@@ -4,9 +4,11 @@
 --   dofile(path)(slot, fingers, direction, "on")     registers it
 --   dofile(path)(slot, fingers, direction, "follow") registers it, reporting
 --                                                    every movement as well
---   dofile(path)(slot, fingers, direction, "off")    removes it
---   dofile(path)(slot, fingers, direction, "probe")  registers and removes it,
---                                                    to learn whether it is free
+--   dofile(path)(slot, fingers, direction, "off")    removes an owned gesture
+--   dofile(path)(slot, fingers, direction, "mark")   records a successful registration
+--   dofile(path)(slot, fingers, direction, "forget") clears a refused registration
+--   dofile(path)(slot, fingers, direction, "probe")  registers for an availability check
+--   dofile(path)("", 0, "", "prepare")              checks ownership before a run
 --
 -- Hyprland refuses a gesture that one of the user's config or Omarchy's comes
 -- before, and reports that only to hyprctl, so the user's always win. The odd
@@ -47,8 +49,41 @@ local function travel(direction, event)
 end
 
 return function(slot, fingers, direction, mode)
+  -- Hyprland resets Lua globals together with its gesture table on reload.
+  -- It cannot list gestures or return registration errors to Lua. An older
+  -- helper's registrations, or an unconfirmed registration, therefore need
+  -- a reload before we can safely replace them. Never guess who owns a slot.
+  if mode == "prepare" then
+    local owned = expose_trackpad_gestures
+    if not owned and expose_gestures then
+      error("Exposé gesture ownership requires reload", 0)
+    end
+    for _, confirmed in pairs(owned or {}) do
+      if not confirmed then error("Exposé gesture ownership requires reload", 0) end
+    end
+    expose_trackpad_gestures = owned or {}
+    return
+  end
+  expose_trackpad_gestures = expose_trackpad_gestures or {}
+  local owned = expose_trackpad_gestures
+  if mode == "forget" then
+    if owned[slot] == false then owned[slot] = nil end
+    return
+  end
+  if mode == "mark" then
+    if owned[slot] == false then owned[slot] = true end
+    return
+  end
   local gesture = { fingers = fingers, direction = direction, scale = 0.99 }
-  if mode ~= "off" then
+  if mode == "off" then
+    if not owned[slot] then return end
+    owned[slot] = nil
+    gesture.action = "unset"
+    hl.gesture(gesture)
+    return
+  end
+  owned[slot] = false
+  do
     local distance = 0
     local function send(kind, suffix)
       hl.dispatch(hl.dsp.event("expose.window-overview:gesture" .. kind .. slot .. (suffix or "")))
@@ -76,8 +111,5 @@ return function(slot, fingers, direction, mode)
       end
     end
     hl.gesture(gesture)
-    if mode == "on" or follow then return end
   end
-  gesture.action = "unset"
-  hl.gesture(gesture)
 end

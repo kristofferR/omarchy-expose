@@ -1,0 +1,116 @@
+#!/bin/bash
+# Exercise the real shell helper against the persistent Lua gesture model.
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+fixture=$(mktemp -d)
+worker=
+cleanup() {
+  [[ -z $worker ]] || kill "$worker" 2>/dev/null || true
+  [[ -z $worker ]] || wait "$worker" 2>/dev/null || true
+  rm -rf "$fixture"
+}
+trap cleanup EXIT
+mkfifo "$fixture/request" "$fixture/response"
+cat > "$fixture/hyprctl" <<'SH'
+#!/bin/bash
+set -euo pipefail
+printf '%s\n%s\n' "$1" "${2:-}" > "$EXPOSE_TEST_IPC/request"
+IFS=$'\t' read -r status message < "$EXPOSE_TEST_IPC/response"
+printf '%b\n' "$message"
+exit "$status"
+SH
+chmod +x "$fixture/hyprctl"
+export EXPOSE_TEST_IPC="$fixture"
+export PATH="$fixture:$PATH"
+lua tests/check-gestures.lua --ipc-model "$fixture" &
+worker=$!
+expect() {
+  if [[ $1 != "$2" ]]; then
+    printf 'trackpad recovery: %s\nexpected: %s\nactual: %s\n' "$3" "$2" "$1" >&2
+    exit 1
+  fi
+}
+control() { hyprctl test "$1" >/dev/null; }
+check_snapshot() { expect "$(hyprctl test snapshot)" "$1" "$2"; }
+
+control reset
+expect "$(./trackpad-gestures 4-up:4:up:on 4-down:4:down:probe)" $'4-up on\n4-down free' 'normal registration and probe'
+check_snapshot 'reloads=0 up=event expose.window-overview:gesture:4-up down=unmatched' 'normal run needs no reload'
+
+control reset
+control legacy
+expect "$(./trackpad-gestures 4-up:4:up:probe)" '4-up free' 'live upgrade can disable the old gesture'
+check_snapshot 'reloads=1 up=unmatched down=unmatched' 'legacy registration reset once'
+
+# The earlier slot must be rebuilt too, and each line printed only once.
+for fault in before after; do
+  control reset
+  control "$fault"
+  expect "$(./trackpad-gestures 4-up:4:up:on 4-down:4:down:probe)" $'4-up on\n4-down free' "confirmation lost $fault execution"
+  check_snapshot 'reloads=1 up=event expose.window-overview:gesture:4-up down=unmatched' 'retry restores earlier slots and removes probe'
+done
+
+control reset
+control always
+if output=$(./trackpad-gestures 4-up:4:up:on 4-down:4:down:probe); then
+  echo 'trackpad recovery: repeated confirmation failure unexpectedly succeeded' >&2
+  exit 1
+fi
+expect "$output" $'4-up failed\n4-down failed' 'bounded recovery reports no stale successes'
+check_snapshot 'reloads=2 up=unmatched down=unmatched' 'repeated failure leaves no successful probe behind'
+
+control reset
+control before
+control reload-fails
+if output=$(./trackpad-gestures 4-down:4:down:probe); then
+  echo 'trackpad recovery: failed reset unexpectedly succeeded' >&2
+  exit 1
+fi
+expect "$output" '4-down failed' 'failed reset reports failure'
+control recover
+expect "$(./trackpad-gestures 4-down:4:down:probe)" '4-down free' 'next invocation recovers the unconfirmed registration'
+check_snapshot 'reloads=1 up=unmatched down=unmatched' 'pending probe removed after compositor recovers'
+
+control reset
+control user
+for _ in 1 2; do
+  expect "$(./trackpad-gestures 4-up:4:up:on)" '4-up taken' 'user registration wins even at Exposé scale'
+done
+check_snapshot 'reloads=0 up=fullscreen down=unmatched' 'refused registrations neither remove the user gesture nor cause reloads'
+
+# Run Overview's actual event handler and Process lifecycle with the real
+# helper, not just one subprocess: recovery must also be bounded across exits.
+kill "$worker"
+wait "$worker" 2>/dev/null || true
+mkfifo "$fixture/events"
+lua tests/check-gestures.lua --ipc-model "$fixture" --events &
+worker=$!
+export EXPOSE_TEST_PLUGIN_DIR="$PWD"
+{
+  sed -n '/^    function handleGestureConfigEvent(/,/^    }$/p' Overview.qml
+  sed -n '/^    function syncGestures(/,/^    }$/p' Overview.qml
+  awk '
+    /^    Process \{$/ { block = ""; inside = 1; found = 0 }
+    inside { block = block $0 "\n"; if ($0 == "        id: gestureSync") found = 1 }
+    inside && /^    }$/ { if (found) printf "%s", block; inside = 0 }
+  ' Overview.qml
+} > "$fixture/lifecycle.qml"
+while IFS= read -r line; do
+  if [[ $line == '// GESTURE SYNC LIFECYCLE' ]]; then
+    cat "$fixture/lifecycle.qml"
+  else
+    printf '%s\n' "$line"
+  fi
+done < tests/runtime/gesture-sync.qml > "$fixture/shell.qml"
+cp Gestures.js "$fixture/"
+QT_QPA_PLATFORM=offscreen timeout 20s quickshell --no-color -p "$fixture/shell.qml" > "$fixture/output" 2>&1 || {
+  cat "$fixture/output"
+  exit 1
+}
+cat "$fixture/output"
+grep -q 'PASS: bounded gesture recovery across subprocesses' "$fixture/output"
+if grep -Eq 'FAIL:|TypeError|ReferenceError|Unable to assign|Binding loop|Failed to load configuration' "$fixture/output"; then
+  exit 1
+fi
+
+echo 'trackpad recovery: all checks passed'

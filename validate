@@ -34,6 +34,8 @@ QT_QPA_PLATFORM=offscreen timeout 300s "$qt6_bin/qmltestrunner" -input tests
 ./tests/check-translations
 ./tests/check-themed-icons-runtime
 lua tests/check-gestures.lua
+lua tests/check-gestures.lua /nonexistent/expose-test-omarchy
+timeout 30s bash tests/check-trackpad-recovery
 lua tests/check-pointer-repick.lua
 
 # Make the installed UI component types visible to qmllint. Of Commons, only
@@ -75,7 +77,7 @@ printf 'module qs.Commons\nsingleton Color 1.0 Color.qml\nTranslations 1.0 Trans
 
 # One file per call: bash -n checks only its first argument and hands the
 # rest to that script as arguments.
-for script in background-blur-session trackpad-gestures tests/live/check-ipc tests/check-theme-runtime tests/check-settings-runtime tests/check-hot-corner-runtime tests/check-special-rehide-runtime tests/check-pointer-runtime tests/check-gesture-runtime tests/check-workspace-swipe-runtime tests/check-stills-runtime tests/check-wallpaper-runtime tests/check-themed-icons-runtime tests/check-blur-lock tests/check-translations; do
+for script in background-blur-session trackpad-gestures tests/check-trackpad-recovery tests/live/check-ipc tests/check-theme-runtime tests/check-settings-runtime tests/check-hot-corner-runtime tests/check-special-rehide-runtime tests/check-pointer-runtime tests/check-gesture-runtime tests/check-workspace-swipe-runtime tests/check-stills-runtime tests/check-wallpaper-runtime tests/check-themed-icons-runtime tests/check-blur-lock tests/check-translations; do
   bash -n "$script"
 done
 timeout 15s ./tests/check-blur-lock

@@ -134,6 +134,99 @@ local function evaluated(state, run)
   return status
 end
 
+-- IPC transport for check-trackpad-recovery: keep the same compositor model
+-- alive while the real shell helper launches separate hyprctl processes.
+if arg[1] == "--ipc-model" then
+  local directory = assert(arg[2])
+  local state, reloads, fault, reload_failed
+  local events
+  local function emit(name, data)
+    if arg[3] ~= "--events" then return end
+    events = events or assert(io.open(directory .. "/events", "w"))
+    events:write(name .. "|" .. (data or "") .. "\n")
+    events:flush()
+  end
+  local function reset()
+    state = hyprland()
+    _G.hl = state.hl
+    _G.expose_trackpad_gestures, _G.expose_gestures = nil, nil
+    _G.__omarchy_expose_set_open = nil
+  end
+  local function reload()
+    if reload_failed then return "compositor unavailable" end
+    reloads = reloads + 1
+    reset()
+    emit("configreloaded")
+    return "ok"
+  end
+  reset()
+  reloads = 0
+  while true do
+    local request = assert(io.open(directory .. "/request", "r"))
+    local command, argument = request:read("*l"), request:read("*l")
+    request:close()
+    local status, message = 0, "ok"
+    if command == "test" then
+      if argument == "reset" then
+        reset()
+        reloads, fault, reload_failed = 0, nil, false
+      elseif argument == "legacy" then
+        state.hl.gesture({ fingers = 4, direction = "up", scale = 0.99,
+          action = function() state.hl.dispatch("event expose.window-overview:gesture:4-up") end })
+        dofile(root .. "/omarchy-gestures.lua")("begin")
+      elseif argument == "user" then
+        state.hl.gesture({ fingers = 4, direction = "up", scale = 0.99, action = "fullscreen" })
+      elseif argument == "reload-fails" then
+        reload_failed = true
+      elseif argument == "recover" then
+        reload_failed, fault = false, nil
+      elseif argument == "snapshot" then
+        message = "reloads=" .. reloads .. " up=" .. state.swipe(4, "up") .. " down=" .. state.swipe(4, "down")
+      else
+        fault = argument
+      end
+    elseif command == "reload" then
+      message = reload()
+      if message ~= "ok" then status = 1 end
+    elseif command == "--batch" then
+      local replies = {}
+      for raw in argument:gmatch("[^;]+") do
+        local entry = raw:match("^%s*(.-)%s*$")
+        if entry == "reload" then
+          replies[#replies + 1] = reload()
+        else
+          local payload = assert(entry:match("^dispatch event (.+)$"), "unexpected batch command")
+          emit("custom", payload)
+          replies[#replies + 1] = "ok"
+        end
+      end
+      -- hyprctl's batch transport succeeds even if an individual command fails.
+      message = table.concat(replies, "\\n")
+    elseif command == "eval" then
+      local mark = argument:find("'4-down'", 1, true) and argument:find("'mark'", 1, true)
+      local fail = mark and fault
+      local before = fail == "before" or fail == "always"
+      if fail and fail ~= "always" then fault = nil end
+      if not before then
+        local ok, problem = pcall(function() assert(load(argument))() end)
+        if not ok then
+          status, message = 1, tostring(problem)
+        elseif #state.errors > 0 then
+          status, message = 1, table.concat(state.errors, "; ")
+          if message:find("shadowed", 1, true) then message = "overshadowed by a previous gesture" end
+        end
+        state.errors = {}
+      end
+      if fail then status, message = 1, "lost confirmation response" end
+    else
+      error("unexpected IPC command: " .. tostring(command))
+    end
+    local response = assert(io.open(directory .. "/response", "w"))
+    response:write(status .. "\t" .. message .. "\n")
+    response:close()
+  end
+end
+
 -- A whole run of the trackpad-gestures helper, phase by phase as the script
 -- has them. `slots` are { slot, fingers, direction, mode, take } with the
 -- direction "side" for the swipe left and right; `options` has the swipe speed
@@ -142,6 +235,7 @@ end
 local function sync(state, slots, options)
   options = options or {}
   local gestures, omarchy = dofile(root .. "/trackpad-gestures.lua"), dofile(root .. "/omarchy-gestures.lua")
+  expect(evaluated(state, function() gestures("", 0, "", "prepare") end), "ok", "ownership ready")
   local function take(fingers, direction)
     if evaluated(state, function() omarchy("take", fingers, direction) end) == "ok" then return true end
     omarchy("untake", fingers, direction)
@@ -150,7 +244,9 @@ local function sync(state, slots, options)
 
   for _, slot in ipairs(slots) do
     local name, fingers, direction = table.unpack(slot)
-    if direction ~= "side" then evaluated(state, function() gestures(name, fingers, direction, "off") end) end
+    if direction ~= "side" then
+      expect(evaluated(state, function() gestures(name, fingers, direction, "off") end), "ok", "removing only owned gestures")
+    end
   end
   state.dispatched = {}
   expect(evaluated(state, function() omarchy("begin") end), "ok", "putting back what the last run took")
@@ -198,7 +294,16 @@ local function sync(state, slots, options)
       if status == "taken" then omarchy("refused", fingers) end
       status = status == "ok" and "on" or status
     else
-      status = evaluated(state, function() gestures(name, fingers, direction == "side" and "left" or direction, mode) end)
+      local way = direction == "side" and "left" or direction
+      status = evaluated(state, function() gestures(name, fingers, way, mode) end)
+      if status == "ok" then
+        gestures(name, fingers, way, "mark")
+        if mode == "probe" then
+          expect(evaluated(state, function() gestures(name, fingers, way, "off") end), "ok", "removing successful probe")
+        end
+      elseif status == "taken" then
+        gestures(name, fingers, way, "forget")
+      end
       status = status == "ok" and (mode == "probe" and "free" or "on") or status
     end
     printed[name] = status .. (took[name] and " omarchy" or "")
@@ -230,6 +335,7 @@ local function scenario(with_omarchy, check, open_layers, open_surfaces)
   local state = hyprland(open_layers, open_surfaces)
   local omarchy = {}
   _G.hl = state.hl
+  _G.expose_trackpad_gestures = nil
   _G.expose_gestures, _G.expose_legacy_workspace_gesture, _G.__omarchy_expose_set_open = nil, nil, nil
   package.loaded["default.hypr.gestures"] = nil
   if with_omarchy then
@@ -249,8 +355,16 @@ end
 -- is removed first, then registered ("on") or only checked ("probe").
 local function gesture(state, slot, fingers, direction, mode)
   local helper = dofile(root .. "/trackpad-gestures.lua")
-  evaluated(state, function() helper(slot, fingers, direction, "off") end)
-  if evaluated(state, function() helper(slot, fingers, direction, mode) end) == "taken" then return "taken" end
+  expect(evaluated(state, function() helper(slot, fingers, direction, "off") end), "ok", "removing only owned gestures")
+  local status = evaluated(state, function() helper(slot, fingers, direction, mode) end)
+  if status ~= "ok" then
+    if status == "taken" then helper(slot, fingers, direction, "forget") end
+    return status
+  end
+  helper(slot, fingers, direction, "mark")
+  if mode == "probe" then
+    expect(evaluated(state, function() helper(slot, fingers, direction, "off") end), "ok", "removing successful probe")
+  end
   return mode == "probe" and "free" or "on"
 end
 
@@ -384,6 +498,59 @@ local function legacy(with_omarchy, options, expected)
 end
 legacy(false, nil, "0")
 legacy(false, { fingers = 4, scale = 0.5 }, "0")
+
+-- These ownership checks need no Omarchy fixture, including the reload case.
+local function reload(state)
+  state.gestures, state.handlers = {}, {}
+  _G.expose_trackpad_gestures, _G.expose_gestures = nil, nil
+  _G.__omarchy_expose_set_open = nil
+end
+
+scenario(false, function(state)
+  local choice = { { "4-up", 4, "up", "on" } }
+  expect(sync(state, choice)["4-up"], "on", "registered before reload")
+  reload(state)
+  expect(sync(state, choice)["4-up"], "on", "registered after reload")
+  expect(state.swipe(4, "up"), event("4-up"), "gesture after reload")
+end)
+
+scenario(false, function(state)
+  local helper = dofile(root .. "/trackpad-gestures.lua")
+  -- As left by the released helper: a live callback and Omarchy bookkeeping,
+  -- but no ownership table.
+  state.hl.gesture({ fingers = 4, direction = "up", scale = 0.99,
+    action = function() state.hl.dispatch(event("4-up")) end })
+  dofile(root .. "/omarchy-gestures.lua")("begin")
+  expect(evaluated(state, function() helper("", 0, "", "prepare") end), "failed", "legacy state requires reload")
+  expect(state.swipe(4, "up"), event("4-up"), "migration check leaves old callback intact")
+  reload(state)
+  local choice = { { "4-up", 4, "up", "follow" } }
+  expect(sync(state, choice)["4-up"], "on", "legacy callback replaced after reset")
+  choice[1][4] = "probe"
+  expect(sync(state, choice)["4-up"], "free", "upgraded gesture can be disabled")
+  expect(state.swipe(4, "up"), "unmatched", "disabled legacy slot is removed")
+end)
+
+for _, mode in ipairs({ "on", "probe" }) do
+  for _, confirmed in ipairs({ false, true }) do
+    scenario(false, function(state)
+      local helper = dofile(root .. "/trackpad-gestures.lua")
+      helper("", 0, "", "prepare")
+      expect(evaluated(state, function() helper("4-up", 4, "up", mode) end), "ok", "registration succeeds")
+      -- Confirmation can fail before execution, or after applying but before
+      -- its response arrives. Both must recover, including availability probes.
+      if confirmed then helper("4-up", 4, "up", "mark") end
+      if not confirmed then
+        expect(evaluated(state, function() helper("", 0, "", "prepare") end), "failed", "unconfirmed state requires reset")
+      end
+      reload(state)
+      expect(sync(state, { { "4-up", 4, "up", mode } })["4-up"],
+        mode == "probe" and "free" or "on", "retry after failed confirmation")
+      expect(state.swipe(4, "up"), mode == "probe" and "unmatched" or event("4-up"),
+        "retry leaves the requested gesture, not a stranded probe")
+    end)
+  end
+end
 
 local file = io.open(omarchy_gestures)
 if not file then
@@ -712,15 +879,15 @@ if file then
     expect(state.swipe(4, "left"), "resize", "user horizontal gesture stays active")
   end, 0, 1)
 
-  -- Live upgrade without hyprctl reload: an older _G.expose_gestures table
-  -- without `paging` and an older 1-arg hook are upgraded in place.
+  -- The Omarchy helper can upgrade its own older table and 1-argument hook
+  -- in place, independently of the trackpad helper's ownership migration.
   scenario(false, function(state)
     _G.expose_gestures = {
       layers = 0, surfaces = 1, open = false,
       omarchy = {}, taken = {}, placed = {}, swipes = {},
     }
     _G.__omarchy_expose_set_open = function(open) _G.expose_gestures.open = open == true end
-    sync(state, slots({ ["4-side"] = { "on", true } }), { speed = 1 })
+    dofile(root .. "/omarchy-gestures.lua")("swipe", 4, 1)
     _G.__omarchy_expose_set_open(true, true)
     expect(_G.expose_gestures.paging, true, "upgraded hook sets state.paging")
     expect(follow_horizontal(state, 4, "left", { { delta = { x = -10, y = 0 } } }, false),

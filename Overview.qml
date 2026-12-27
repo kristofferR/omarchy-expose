@@ -250,6 +250,34 @@ Item {
     }
     onGestureRegistrationChanged: root.syncGestures()
 
+    property bool gestureReloadInProgress: false
+
+    // The helper brackets its recovery reload in one compositor batch. Socket2
+    // preserves begin/configreloaded/end order, even if delivered after exit.
+    // Only that reload is consumed: settings changes can still queue a run.
+    function handleGestureConfigEvent(event) {
+        if (!event)
+            return;
+        if (event.name === "custom") {
+            if (event.data === "expose.window-overview:gesture-reload:begin")
+                root.gestureReloadInProgress = true;
+            else if (event.data === "expose.window-overview:gesture-reload:end")
+                root.gestureReloadInProgress = false;
+        } else if (event.name === "configreloaded") {
+            compositorBorders.refresh();
+            root.installLayerRule();
+            root.notifyWorkspaceGesture(root.surfaceMounted, root.canSwipeWorkspaces);
+            root.probeWorkspaceGesture();
+            // A reload clears every gesture, and with it the end of one
+            // the fingers are still making.
+            if (root.gestureTrack)
+                root.endGestureTrack(root.gestureTrack.slot, false);
+            root.cancelWorkspaceSwipe();
+            if (!root.gestureReloadInProgress)
+                root.syncGestures();
+        }
+    }
+
     // One run at a time, each with the latest settings, so quick changes land
     // in order. The command is built here rather than bound: a binding would
     // still hold the previous settings when the change handler starts it.
@@ -3720,18 +3748,7 @@ Item {
                 root.selectedToplevel = Hyprland.activeToplevel;
         }
         function onRawEvent(event) {
-            if (event && event.name === "configreloaded") {
-                compositorBorders.refresh();
-                root.installLayerRule();
-                root.notifyWorkspaceGesture(root.surfaceMounted, root.canSwipeWorkspaces);
-                root.probeWorkspaceGesture();
-                // A reload clears every gesture, and with it the end of one
-                // the fingers are still making.
-                if (root.gestureTrack)
-                    root.endGestureTrack(root.gestureTrack.slot, false);
-                root.cancelWorkspaceSwipe();
-                root.syncGestures();
-            }
+            root.handleGestureConfigEvent(event);
             if (event && event.name === "openlayer"
                     && event.data === "expose-window-overview-surface" && root.surfaceMounted)
                 root.notifyWorkspaceGesture(true, root.canSwipeWorkspaces);
