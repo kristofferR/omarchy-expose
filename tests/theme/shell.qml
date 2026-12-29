@@ -240,6 +240,24 @@ ShellRoot {
         for (var i = 0; i < item.children.length; i++)
             checkToggleLabels(item.children[i], index);
     }
+    // A wheel notch moves a page at once and as far as Omarchy's lists, and
+    // stops at the page's ends.
+    function checkSettingsWheel(item, index) {
+        var page = item.parent;
+        while (!(page instanceof Flickable)) page = page.parent;
+        var bottom = Math.max(0, page.contentHeight - page.height);
+        var notch = Style.space(40) * 3;
+        var wheel = function (delta) {
+            pointer.mouseWheel(page, page.width / 2, page.height / 2, Qt.NoButton, Qt.NoModifier, 0, delta, -1);
+        };
+        page.contentY = 0;
+        wheel(-120);
+        require(Math.abs(page.contentY - Math.min(bottom, notch)) < 1, "a wheel notch scrolls page " + index + " by " + notch + ", not " + page.contentY);
+        wheel(-120 * 100);
+        require(Math.abs(page.contentY - bottom) < 1, "the wheel stops at the bottom of page " + index);
+        wheel(120 * 100);
+        require(page.contentY === 0, "the wheel stops at the top of page " + index);
+    }
     function checkSettingsPage(index) {
         checkToggleLabels(settings, index);
         var items = settings.settingsFocusItems();
@@ -278,6 +296,7 @@ ShellRoot {
             require(point.y >= -1 && point.y + items[i].height <= page.height + 1, "focused control is visible on page " + index);
             require(point.x >= -1 && point.x + items[i].width <= page.width + 1, "control fits page width " + index);
         }
+        checkSettingsWheel(items[1], index);
         settings.moveSettingsFocus(true, true);
         require(items[0].activeFocus, "Tab wraps to the category on page " + index);
         settings.moveSettingsFocus(false, true);
