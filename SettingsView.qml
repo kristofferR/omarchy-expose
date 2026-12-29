@@ -971,6 +971,22 @@ Item {
         flickableDirection: Flickable.VerticalFlick
         boundsBehavior: Flickable.StopAtBounds
 
+        // Scrolls as far as Omarchy's own lists. Omarchy's Ui.WheelScroll does
+        // the same, but only exists since Omarchy 4.6.
+        WheelHandler {
+            acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+            target: null
+            onWheel: function (event) {
+                var delta = event.pixelDelta.y * (Style.touchpadScrollFactor || 3)
+                    || event.angleDelta.y / 120 * Style.space(40) * 3;
+                event.accepted = delta !== 0;
+                if (delta === 0)
+                    return;
+                var bottom = Math.max(0, settingsPage.contentHeight - settingsPage.height);
+                settingsPage.contentY = Math.max(0, Math.min(bottom, settingsPage.contentY - delta));
+            }
+        }
+
         function reveal(item) {
             var row = item;
             while (row.parent && row.parent !== settingsPage.contentItem && row.objectName !== "settingRow")
